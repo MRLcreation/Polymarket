@@ -76,6 +76,9 @@ export function RewardsFarmingCard() {
                 <h2 className="text-sm sm:text-base font-semibold font-display tracking-tight">
                   Reward farming
                 </h2>
+                <span className="rounded-full bg-muted/60 text-muted-foreground ring-1 ring-border/50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider">
+                  Estimated credit
+                </span>
                 <span
                   className={cn(
                     "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ring-1",
@@ -89,8 +92,8 @@ export function RewardsFarmingCard() {
               </div>
               <p className="mt-1 text-[11px] text-muted-foreground leading-snug max-w-lg">
                 {isPaper
-                  ? "Same tracking as live: estimated LP rewards while bots quote reward markets. Shown on wallet cards and claimable into paper cash."
-                  : "Same tracking as paper: estimated farming credit while live engines quote. Ledger bucket + tick audit. Funded CLOB still needed for real venue payouts."}
+                  ? "Estimated LP farming credit (not Polymarket cash). Capped ~$50/wallet/day. Same ledger shape as live. Claim moves credit into paper cash."
+                  : "Estimated farming credit while live engines quote (venue payout is separate). Same ledger as paper. Fund pUSD on CLOB funder for real orders."}
               </p>
             </div>
           </div>
@@ -119,15 +122,15 @@ export function RewardsFarmingCard() {
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <Kpi
-            label="Rewards ledger"
+            label="Est. rewards ledger"
             value={fmtUsd(ledger)}
-            sub="wallets.rewards_usdc"
+            sub="claimable credit"
             accent={isPaper ? "primary" : "success"}
           />
           <Kpi
-            label="Earned 24h"
+            label="Est. earned 24h"
             value={fmtUsd(earned)}
-            sub={`${ticks} ticks`}
+            sub={`${ticks} ticks · capped`}
             accent="success"
           />
           <Kpi

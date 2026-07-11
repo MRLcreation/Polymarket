@@ -84,7 +84,9 @@ export function PortfolioSummary({ mode }: { mode: "paper" | "live" }) {
                 Portfolio
               </h2>
               <p className="mt-1 text-[10px] text-muted-foreground font-body leading-none">
-                {isPaper ? "Paper ledger · profit & balance" : "Live equity · profit & balance"}
+                {isPaper
+                  ? "Paper ledger · cash + positions + est. rewards"
+                  : "Live equity · cash + positions + est. rewards"}
               </p>
             </div>
           </div>

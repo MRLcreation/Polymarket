@@ -49,28 +49,40 @@ export type SimpleTickResult = {
   scanned: number;
   noRealBooks: number;
   held: number;
+  rehedges: number;
+  emergencyFlattens: number;
+  riskHalts: number;
   bestSetPrice: number | null;
   bestName: string | null;
 };
 
-// ── Tunables ──────────────────────────────────────────────────────────────
-const PAIR_NOTIONAL_PCT = 0.1; // 10% of cash per pair
+// ── Tunables (Delta-Neutral reward farming — client V2) ───────────────────
+const PAIR_NOTIONAL_PCT = 0.1; // 10% of free cash per pair (intentional — not 100%)
 const PAIR_NOTIONAL_MAX = 500; // hard cap per pair, $
 const MIN_QTY_PER_LEG = 5; // Polymarket min order size
 // MAKER never-lose ceiling: only post quotes when bidYes + bidNo < this so the
 // complete set merges for $1.00 at a strict profit.
-const PAIR_MAKER_MAX = 1.01;
+const PAIR_MAKER_MAX = 0.999;
 // Default rewards-style max spread fed to buildDnQuotes when a market has no
 // stored rewardsMaxSpread. Wide enough to never zero-out live books.
 const MAKER_MAX_SPREAD = 0.06;
-// Hold each complete set ≥ 5 minutes before it becomes sell-eligible; after that
-// it is re-checked EVERY tick and sells the instant the market pays ≥ its cost.
-const MIN_HOLD_MS = 5 * 60_000;
+// Hold complete sets long enough to farm rewards before take-profit exit.
+// Client focus: daily rewards farming, not 5-minute scalps.
+const MIN_HOLD_MS = 30 * 60_000;
 // Maker pair-quotes to post per wallet per tick.
 const MAX_QUOTES_PER_TICK = 3;
-// A resting quote that hasn't fully filled within this window is cancelled and
-// re-posted next tick at the drifted bid (stale quotes never fill).
-const QUOTE_TTL_MS = 90_000;
+// Rest longer so rewards accrue (maker must rest on book). Cancel-replace
+// after this window if not filled; re-quote at drifted bid next tick.
+const QUOTE_TTL_MS = 10 * 60_000; // 10 minutes
+// Extreme-odds band: skip quoting / entry outside this midpoint range.
+// Aligns with algo doc "stop quoting at extreme odds" (stricter than 0.05–0.95).
+const MID_MIN = 0.15;
+const MID_MAX = 0.85;
+// Prefer re-hedge same tick. If re-hedge fails, after this age we EMERGENCY
+// FLATTEN (sell at bid even below cost) so YES 100%/NO 0% cannot persist.
+const ORPHAN_MAX_HOLD_MS = 45_000;
+// Absolute max one-sided hold — always flatten regardless of re-hedge/cash.
+const EMERGENCY_FLATTEN_MS = 90_000;
 
 type PosRow = {
   id: string;
@@ -318,6 +330,9 @@ export async function runSimplePaperTick(
     scanned: 0,
     noRealBooks: 0,
     held: 0,
+    rehedges: 0,
+    emergencyFlattens: 0,
+    riskHalts: 0,
     bestSetPrice: null,
     bestName: null,
   };
@@ -342,25 +357,109 @@ export async function runSimplePaperTick(
     console.warn("[simple-tick] reward-market sync skipped:", (e as Error).message);
   }
 
-  // ── Load wallets that have the bot ON ─────────────────────────────────────
+  // ── Load wallets that have the bot ON (+ risk limits) ─────────────────────
+  // Never auto-run: missing strategy_settings row ⇒ engine OFF (not on).
+  type SsRow = {
+    engine_running?: boolean;
+    mode?: string;
+    exposure_limit?: number | null;
+    daily_loss_limit?: number | null;
+    order_cap?: number | null;
+  };
   const { data: allPaper } = await sb
     .from("wallets")
-    .select("id,balance_usdc,strategy_settings(engine_running)")
+    .select(
+      "id,balance_usdc,strategy_settings(engine_running,mode,exposure_limit,daily_loss_limit,order_cap)",
+    )
     .eq("user_id", userId)
     .eq("paper_mode", true)
     .eq("status", "active");
-  const wallets = (allPaper ?? []).filter((w) => {
-    const ss = (w as { strategy_settings?: { engine_running?: boolean } | { engine_running?: boolean }[] | null })
-      .strategy_settings;
+
+  type WalletCtx = {
+    id: string;
+    balance_usdc: number | null;
+    exposureLimit: number;
+    dailyLossLimit: number;
+    orderCap: number;
+    halted: boolean;
+  };
+  const wallets: WalletCtx[] = [];
+  for (const w of allPaper ?? []) {
+    const ss = (w as { strategy_settings?: SsRow | SsRow[] | null }).strategy_settings;
     const row = Array.isArray(ss) ? ss[0] : ss;
-    // Default true when settings row is missing (legacy wallets)
-    return row == null ? true : row.engine_running === true;
-  });
+    if (row == null || row.engine_running !== true) continue;
+    wallets.push({
+      id: w.id,
+      balance_usdc: w.balance_usdc as number | null,
+      exposureLimit: Number(row.exposure_limit ?? 5000),
+      dailyLossLimit: Number(row.daily_loss_limit ?? 500),
+      orderCap: Math.max(1, Number(row.order_cap ?? 200)),
+      halted: false,
+    });
+  }
   if (!wallets || wallets.length === 0) {
     console.log(`[simple-tick] user=${userId.slice(0, 8)} — no paper wallets with engine_running`);
     return result;
   }
   const walletIds = wallets.map((w) => w.id);
+  const walletById = new Map(wallets.map((w) => [w.id, w]));
+
+  // Paper phase: force any running wallet onto delta_neutral (identical config).
+  await sb
+    .from("strategy_settings")
+    .update({ mode: "delta_neutral", updated_at: new Date().toISOString() })
+    .in("wallet_id", walletIds)
+    .neq("mode", "delta_neutral");
+
+  // ── RISK GATE: daily loss → halt engine + cancel resting (no new risk) ───
+  const dayStart = new Date();
+  dayStart.setUTCHours(0, 0, 0, 0);
+  for (const w of wallets) {
+    const { data: dayTrades } = await sb
+      .from("trades")
+      .select("pnl")
+      .eq("wallet_id", w.id)
+      .eq("paper", true)
+      .gte("executed_at", dayStart.toISOString())
+      .limit(5000);
+    const dayPnl = (dayTrades ?? []).reduce((s, t) => s + Number(t.pnl ?? 0), 0);
+    if (dayPnl <= -Math.abs(w.dailyLossLimit) && w.dailyLossLimit > 0) {
+      w.halted = true;
+      result.riskHalts++;
+      await sb
+        .from("strategy_settings")
+        .update({ engine_running: false, updated_at: new Date().toISOString() })
+        .eq("wallet_id", w.id);
+      await sb
+        .from("orders")
+        .update({ status: "Cancelled" })
+        .eq("wallet_id", w.id)
+        .eq("paper", true)
+        .in("status", ["Open", "PartiallyFilled", "Pending"]);
+      await sb.from("risk_events").insert({
+        wallet_id: w.id,
+        type: "daily_loss",
+        severity: "critical",
+        message: `Paper risk halt: day PnL $${dayPnl.toFixed(2)} ≤ -$${w.dailyLossLimit}`,
+      } as Record<string, unknown>);
+      console.warn(
+        `[simple-tick] RISK HALT wallet=${w.id.slice(0, 8)} dayPnl=${dayPnl.toFixed(2)} limit=${w.dailyLossLimit}`,
+      );
+    }
+  }
+  // Drop halted wallets from quoting/fill loops (still ok if none remain)
+  const activeWallets = wallets.filter((w) => !w.halted);
+  if (activeWallets.length === 0) {
+    console.log(`[simple-tick] user=${userId.slice(0, 8)} — all paper engines risk-halted`);
+    return result;
+  }
+  // Rebind to active-only for rest of tick
+  wallets.length = 0;
+  wallets.push(...activeWallets);
+  walletIds.length = 0;
+  walletIds.push(...wallets.map((w) => w.id));
+  walletById.clear();
+  for (const w of wallets) walletById.set(w.id, w);
 
   // ── Load open positions (all wallets) ──────────────────────────────────────
   const { data: openPos } = await sb
@@ -370,13 +469,10 @@ export async function runSimplePaperTick(
     .eq("status", "open")
     .gt("quantity", 0);
 
-  // ── Load candidate markets ──────────────────────────────────────────────
-  // Prefer recently synced rows (fresh token ids), but NEVER idle the engine
-  // when Gamma is unreachable — fall back to any Active market with tokens.
-  const freshCutoff = new Date(Date.now() - 6 * 60 * 60_000).toISOString(); // 6h (was 20m — too strict)
+  // ── Load candidate markets (rewards-eligible mid-band only) ─────────────
+  const freshCutoff = new Date(Date.now() - 6 * 60 * 60_000).toISOString(); // 6h
   const rewardCols =
     "id,name,midpoint,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size";
-  const baseCols = "id,name,midpoint,clob_token_id_yes,clob_token_id_no,volume_24h";
   const filtered = (cols: string, requireFresh: boolean) => {
     let q = sb
       .from("markets")
@@ -384,41 +480,59 @@ export async function runSimplePaperTick(
       .eq("status", "Active")
       .not("clob_token_id_yes", "is", null)
       .not("clob_token_id_no", "is", null)
-      .gte("midpoint", 0.05)
-      .lte("midpoint", 0.95);
+      // Extreme-odds stop: only quote mid-band (pre-game / slow books).
+      .gte("midpoint", MID_MIN)
+      .lte("midpoint", MID_MAX);
     if (requireFresh) q = q.gte("last_synced_at", freshCutoff);
     return q;
   };
 
-  // PRIMARY: reward-eligible markets ordered by daily reward rate DESC.
+  // REWARDS-ONLY entry universe (polymarket.com/rewards style).
+  // No volume-only fallback — client V2: farm daily rewards, not all markets.
   let { data: markets } = await filtered(rewardCols, true)
     .eq("rewards_enabled", true)
+    .gt("rewards_daily_rate", 0)
     .order("rewards_daily_rate", { ascending: false, nullsFirst: false })
     .order("volume_24h", { ascending: false, nullsFirst: false })
     .limit(25);
 
-  // FALLBACK 1: any fresh high-volume markets
+  // Soften freshness only (still rewards-enabled) if CLOB sync is lagging.
   if (!markets || markets.length === 0) {
-    ({ data: markets } = await filtered(baseCols, true)
-      .order("volume_24h", { ascending: false, nullsFirst: false })
-      .limit(25));
-  }
-
-  // FALLBACK 2: ignore last_synced_at so paper still runs offline from Gamma
-  if (!markets || markets.length === 0) {
-    ({ data: markets } = await filtered(baseCols, false)
-      .order("volume_24h", { ascending: false, nullsFirst: false })
+    ({ data: markets } = await filtered(rewardCols, false)
+      .eq("rewards_enabled", true)
+      .gt("rewards_daily_rate", 0)
+      .order("rewards_daily_rate", { ascending: false, nullsFirst: false })
       .limit(25));
     if (markets && markets.length > 0) {
       console.warn(
-        `[simple-tick] using ${markets.length} markets without fresh last_synced_at (Gamma sync may be down)`,
+        `[simple-tick] using ${markets.length} reward markets without fresh last_synced_at`,
       );
     }
+  }
+
+  if (!markets || markets.length === 0) {
+    console.warn(
+      `[simple-tick] user=${userId.slice(0, 8)} — no reward-eligible markets in mid-band; skip ENTRY (still reconciling/exits)`,
+    );
   }
 
   // Dynamic .select(string) yields an opaque row type; normalize once to MarketRow.
   const marketRows: MarketRow[] = (markets ?? []) as unknown as MarketRow[];
   const marketById = new Map<string, MarketRow>(marketRows.map((m) => [m.id, m]));
+
+  // Ensure markets for open positions are loadable for re-hedge (may not be in reward top-N).
+  const openMarketIds = [...new Set((openPos ?? []).map((p) => String(p.market_id)))].filter(
+    (id) => !marketById.has(id),
+  );
+  if (openMarketIds.length > 0) {
+    const { data: extraMkts } = await sb
+      .from("markets")
+      .select(rewardCols)
+      .in("id", openMarketIds);
+    for (const m of (extraMkts ?? []) as unknown as MarketRow[]) {
+      marketById.set(m.id, m);
+    }
+  }
 
   // Group open positions per wallet → per market → {yes, no}
   type Pair = { yes?: PosRow; no?: PosRow };
@@ -518,44 +632,174 @@ export async function runSimplePaperTick(
     }
   }
 
-  // ── PHASE 1: EXIT — never-lose take-profit on complete sets ──────────────
+  // ── RELOAD inventory AFTER Phase 0 fills (same-tick re-hedge requires this) ─
+  {
+    const { data: freshPos } = await sb
+      .from("positions")
+      .select("id,wallet_id,market_id,token_id,outcome,quantity,avg_price,last_mark,entry_time")
+      .in("wallet_id", walletIds)
+      .eq("status", "open")
+      .gt("quantity", 0);
+    posByWallet.clear();
+    for (const raw of (freshPos ?? []) as Array<Record<string, unknown>>) {
+      if (!raw.token_id) continue;
+      const walletId = String(raw.wallet_id);
+      const marketId = String(raw.market_id);
+      if (!posByWallet.has(walletId)) posByWallet.set(walletId, new Map());
+      const pairMap = posByWallet.get(walletId)!;
+      if (!pairMap.has(marketId)) pairMap.set(marketId, {});
+      const pair = pairMap.get(marketId)!;
+      const row: PosRow = {
+        id: String(raw.id),
+        wallet_id: walletId,
+        market_id: marketId,
+        token_id: String(raw.token_id),
+        outcome: raw.outcome == null ? null : String(raw.outcome),
+        quantity: Number(raw.quantity),
+        avg_price: Number(raw.avg_price),
+        last_mark: raw.last_mark == null ? null : Number(raw.last_mark),
+        entry_time: raw.entry_time == null ? null : String(raw.entry_time),
+      };
+      if ((row.outcome ?? "").toUpperCase() === "NO") pair.no = row;
+      else pair.yes = row;
+    }
+    // Markets for fresh positions (re-hedge tokens)
+    const moreIds = [...new Set((freshPos ?? []).map((p) => String(p.market_id)))].filter(
+      (id) => !marketById.has(id),
+    );
+    if (moreIds.length > 0) {
+      const { data: extra } = await sb.from("markets").select(rewardCols).in("id", moreIds);
+      for (const m of (extra ?? []) as unknown as MarketRow[]) marketById.set(m.id, m);
+    }
+  }
+
+  // ── PHASE 1: RE-HEDGE orphans + EMERGENCY FLATTEN + never-lose TP ─────────
+  // HARD RULE: never sit YES 100% / NO 0%. After Phase 0 reload, re-hedge same
+  // tick. If re-hedge fails past ORPHAN_MAX / EMERGENCY_FLATTEN, sell at bid
+  // even below cost so one-sided inventory cannot persist.
   for (const [walletId, pairMap] of posByWallet) {
     for (const [marketId, pair] of pairMap) {
-      // Orphan leg (only YES or only NO): never-lose sell, else hold.
+      // ── Orphan leg → re-hedge (preferred) or emergency flatten ──────────
       if (!pair.yes || !pair.no) {
         const orphan = pair.yes || pair.no;
-        if (orphan && orphan.quantity > 0) {
-          const book = await bookFor(orphan.token_id!);
-          if (!book) {
-            addHeld(walletId, marketId);
-            continue;
+        if (!orphan || orphan.quantity <= 0) continue;
+
+        const mkt = marketById.get(marketId);
+        const missingOutcome: "YES" | "NO" = pair.yes ? "NO" : "YES";
+        const missingToken =
+          missingOutcome === "YES"
+            ? mkt?.clob_token_id_yes ?? null
+            : mkt?.clob_token_id_no ?? null;
+
+        const orphanAgeMs = orphan.entry_time
+          ? Date.now() - new Date(orphan.entry_time).getTime()
+          : EMERGENCY_FLATTEN_MS; // unknown age → treat as urgent
+
+        // Prefer re-hedge: buy missing leg at ask for same qty.
+        let rehedged = false;
+        if (missingToken && orphanAgeMs < EMERGENCY_FLATTEN_MS) {
+          const missBook = await bookFor(missingToken);
+          if (missBook && missBook.bestAsk > 0 && missBook.bestAsk < 0.99) {
+            const qty = orphan.quantity;
+            const ask = missBook.bestAsk;
+            const cost = ask * qty;
+            const have = cash.get(walletId) ?? 0;
+            if (cost <= have + 1e-9) {
+              await sb
+                .from("orders")
+                .update({ status: "Cancelled" })
+                .eq("wallet_id", walletId)
+                .eq("market_id", marketId)
+                .eq("paper", true)
+                .eq("side", "BUY")
+                .in("status", ["Open", "PartiallyFilled"]);
+              const r = await fillTakerLeg(sb, {
+                walletId,
+                marketId,
+                tokenId: missingToken,
+                outcome: missingOutcome,
+                side: "BUY",
+                price: ask,
+                size: qty,
+                strategy: "delta_neutral",
+                tag: `rehedge-${missingOutcome.slice(0, 1)}-${marketId.slice(0, 8)}`,
+              });
+              if (r.ok) {
+                cash.set(walletId, have - cost);
+                result.placed++;
+                result.fills++;
+                result.rehedges++;
+                rehedged = true;
+                const healed: PosRow = {
+                  id: `rehedge-${missingToken.slice(0, 8)}`,
+                  wallet_id: walletId,
+                  market_id: marketId,
+                  token_id: missingToken,
+                  outcome: missingOutcome,
+                  quantity: qty,
+                  avg_price: ask,
+                  entry_time: new Date().toISOString(),
+                };
+                if (missingOutcome === "YES") pair.yes = healed;
+                else pair.no = healed;
+                console.log(
+                  `[simple-tick] RE-HEDGE: bought ${qty} ${missingOutcome} @ $${ask.toFixed(3)} on ${marketId.slice(0, 8)} (age ${Math.round(orphanAgeMs / 1000)}s)`,
+                );
+              }
+            }
           }
-          const bid = book.bestBid;
-          // Never sell an orphan leg below its own cost (never-lose); else hold.
-          if (bid < Number(orphan.avg_price ?? 0) - 1e-9) {
-            addHeld(walletId, marketId);
-            continue;
-          }
-          const qty = orphan.quantity;
-          const r = await fillTakerLeg(sb, {
-            walletId,
-            marketId,
-            tokenId: orphan.token_id!,
-            outcome: (orphan.outcome ?? "YES") as "YES" | "NO",
-            side: "SELL",
-            price: bid,
-            size: qty,
-            strategy: "directional",
-            tag: `exit-orphan-${(orphan.outcome ?? "YES").slice(0, 1)}-${marketId.slice(0, 8)}`,
-          });
-          if (r.ok) {
-            result.placed++;
-            result.fills++;
-            result.exits++;
-            cash.set(walletId, (cash.get(walletId) ?? 0) + bid * qty);
-          } else {
-            addHeld(walletId, marketId);
-          }
+        }
+
+        if (rehedged && pair.yes && pair.no) {
+          addHeld(walletId, marketId);
+          continue;
+        }
+
+        // Grace window: try re-hedge next ticks before flatten (unless emergency age).
+        if (orphanAgeMs < ORPHAN_MAX_HOLD_MS) {
+          addHeld(walletId, marketId);
+          continue;
+        }
+
+        // FLATTEN: sell orphan at bid. Prefer never-lose when possible; after
+        // EMERGENCY_FLATTEN_MS sell even below cost (stop directional bleed).
+        const book = await bookFor(orphan.token_id!);
+        if (!book || !(book.bestBid > 0)) {
+          addHeld(walletId, marketId);
+          continue;
+        }
+        const bid = book.bestBid;
+        const belowCost = bid < Number(orphan.avg_price ?? 0) - 1e-9;
+        if (belowCost && orphanAgeMs < EMERGENCY_FLATTEN_MS) {
+          addHeld(walletId, marketId);
+          continue;
+        }
+        const qty = orphan.quantity;
+        const r = await fillTakerLeg(sb, {
+          walletId,
+          marketId,
+          tokenId: orphan.token_id!,
+          outcome: (orphan.outcome ?? "YES") as "YES" | "NO",
+          side: "SELL",
+          price: bid,
+          size: qty,
+          strategy: "delta_neutral",
+          tag: `${belowCost ? "emergency-flat" : "pull-orphan"}-${(orphan.outcome ?? "YES").slice(0, 1)}-${marketId.slice(0, 8)}`,
+        });
+        if (r.ok) {
+          result.placed++;
+          result.fills++;
+          result.exits++;
+          if (belowCost) result.emergencyFlattens++;
+          cash.set(walletId, (cash.get(walletId) ?? 0) + bid * qty);
+          // Clear from memory so we don't TP on ghost
+          if (pair.yes === orphan) delete pair.yes;
+          if (pair.no === orphan) delete pair.no;
+          console.log(
+            `[simple-tick] ${belowCost ? "EMERGENCY FLATTEN" : "ORPHAN PULL"}: sold ${qty} ${orphan.outcome} @ $${bid.toFixed(3)} age=${Math.round(orphanAgeMs / 1000)}s`,
+          );
+        } else {
+          addHeld(walletId, marketId);
         }
         continue;
       }
@@ -567,7 +811,45 @@ export async function runSimplePaperTick(
         continue;
       }
 
-      // Hold each complete set ≥ MIN_HOLD_MS before it becomes sell-eligible.
+      // Imbalance within a market: buy thin leg up to fat leg qty (restore DN).
+      if (Math.abs(qtyYes - qtyNo) > 0.5) {
+        const thinOutcome: "YES" | "NO" = qtyYes < qtyNo ? "YES" : "NO";
+        const thinToken =
+          thinOutcome === "YES" ? pair.yes.token_id! : pair.no.token_id!;
+        const thinBook = await bookFor(thinToken);
+        if (thinBook && thinBook.bestAsk > 0) {
+          const buyQty = Math.abs(qtyYes - qtyNo);
+          const cost = thinBook.bestAsk * buyQty;
+          const have = cash.get(walletId) ?? 0;
+          if (cost <= have + 1e-9 && buyQty >= 1) {
+            const r = await fillTakerLeg(sb, {
+              walletId,
+              marketId,
+              tokenId: thinToken,
+              outcome: thinOutcome,
+              side: "BUY",
+              price: thinBook.bestAsk,
+              size: buyQty,
+              strategy: "delta_neutral",
+              tag: `balance-${thinOutcome.slice(0, 1)}-${marketId.slice(0, 8)}`,
+            });
+            if (r.ok) {
+              cash.set(walletId, have - cost);
+              result.placed++;
+              result.fills++;
+              if (thinOutcome === "YES" && pair.yes) pair.yes.quantity += buyQty;
+              else if (pair.no) pair.no.quantity += buyQty;
+              console.log(
+                `[simple-tick] BALANCE: +${buyQty} ${thinOutcome} @ $${thinBook.bestAsk.toFixed(3)} on ${marketId.slice(0, 8)}`,
+              );
+            }
+          }
+        }
+        addHeld(walletId, marketId);
+        continue;
+      }
+
+      // Hold each complete set ≥ MIN_HOLD_MS to farm rewards before TP exit.
       const entryYesMs = pair.yes.entry_time ? new Date(pair.yes.entry_time).getTime() : Date.now();
       const entryNoMs = pair.no.entry_time ? new Date(pair.no.entry_time).getTime() : Date.now();
       const pairAgeMs = Date.now() - Math.min(entryYesMs, entryNoMs);
@@ -607,7 +889,7 @@ export async function runSimplePaperTick(
           side: "SELL",
           price: bidY,
           size: n,
-          strategy: "directional",
+          strategy: "delta_neutral",
           tag: `exitY-${marketId.slice(0, 8)}`,
         });
         if (!r1.ok) {
@@ -625,27 +907,50 @@ export async function runSimplePaperTick(
           side: "SELL",
           price: bidN,
           size: n,
-          strategy: "directional",
+          strategy: "delta_neutral",
           tag: `exitN-${marketId.slice(0, 8)}`,
         });
         if (!r2.ok) {
-          // YES fill already committed to DB; log and hold NO position for next tick.
-          // Cash is NOT credited here — the NO leg will be exited as an orphan next tick.
-          console.warn("[simple-tick] exit NO failed (YES already settled):", r2.error);
-          result.placed++; // YES was placed
-          result.fills++;  // YES did settle
-          result.skipped++;
-          // Do NOT credit cash — the NO position is still open; treat it as orphan.
+          // YES sold in DB already — credit local cash, then emergency-flatten NO.
+          console.warn("[simple-tick] exit NO failed (YES settled) — flatten NO:", r2.error);
+          result.placed++;
+          result.fills++;
+          cash.set(walletId, (cash.get(walletId) ?? 0) + bidY * n);
+          const noBook = await bookFor(pair.no.token_id!);
+          const noQty = pair.no.quantity;
+          if (noBook && noBook.bestBid > 0 && noQty > 0) {
+            const flat = await fillTakerLeg(sb, {
+              walletId,
+              marketId,
+              tokenId: pair.no.token_id!,
+              outcome: "NO",
+              side: "SELL",
+              price: noBook.bestBid,
+              size: noQty,
+              strategy: "delta_neutral",
+              tag: `emergency-flat-N-${marketId.slice(0, 8)}`,
+            });
+            if (flat.ok) {
+              cash.set(walletId, (cash.get(walletId) ?? 0) + noBook.bestBid * noQty);
+              result.placed++;
+              result.fills++;
+              result.exits++;
+              result.emergencyFlattens++;
+            } else {
+              result.skipped++;
+            }
+          } else {
+            result.skipped++;
+          }
           continue;
         }
-        // Both legs settled — credit the full set proceeds atomically.
         result.placed += 2;
         result.fills += 2;
         result.exits++;
         cash.set(walletId, (cash.get(walletId) ?? 0) + sellPerSet * n);
         const pnl = (sellPerSet - buyPerSet) * n;
         console.log(
-          `[simple-tick] PAIR EXIT: ${n} YES + ${n} NO @ $${sellPerSet.toFixed(3)}/set (cost $${buyPerSet.toFixed(3)}) → +$${pnl.toFixed(2)} locked`,
+          `[simple-tick] PAIR EXIT (DN): ${n} YES + ${n} NO @ $${sellPerSet.toFixed(3)}/set (cost $${buyPerSet.toFixed(3)}) → +$${pnl.toFixed(2)} locked`,
         );
       }
     }
@@ -672,6 +977,7 @@ export async function runSimplePaperTick(
 
   // ── PHASE 2: ENTRY — post up to MAX_QUOTES_PER_TICK DN maker pairs / wallet ─
   for (const w of wallets) {
+    if (w.halted) continue;
     const blocked = new Set<string>([
       ...(posByWallet.get(w.id)?.keys() ?? []),
       ...(restingMarketByWallet.get(w.id) ?? []),
@@ -681,14 +987,32 @@ export async function runSimplePaperTick(
     let reserved = reservedByWallet.get(w.id) ?? 0;
     let quotesThisWallet = 0;
 
+    // Risk: open order count vs order_cap
+    const openOrdCount = (liveResting ?? []).filter((o) => o.wallet_id === w.id).length;
+    if (openOrdCount >= w.orderCap) {
+      result.skipped++;
+      continue;
+    }
+
+    // Risk: open inventory cost + reserved vs exposure_limit
+    let openInvCost = 0;
+    for (const pair of posByWallet.get(w.id)?.values() ?? []) {
+      if (pair.yes) openInvCost += pair.yes.quantity * pair.yes.avg_price;
+      if (pair.no) openInvCost += pair.no.quantity * pair.no.avg_price;
+    }
+    const exposureUsed = openInvCost + reserved;
+
     for (const m of marketRows) {
       if (quotesThisWallet >= MAX_QUOTES_PER_TICK) break;
+      if (openOrdCount + quotesThisWallet * 2 >= w.orderCap) break;
       const available = (cash.get(w.id) ?? 0) - reserved;
       if (available < MIN_QTY_PER_LEG) break;
       if (blocked.has(m.id)) {
         result.held++;
         continue;
       }
+      // blocked already includes open inventory + resting + filled-this-tick
+      // (rebuilt after Phase 0). Avoid per-market DB round-trips (tick timeout).
       if (!m.clob_token_id_yes || !m.clob_token_id_no) continue;
 
       result.scanned++;
@@ -699,6 +1023,28 @@ export async function runSimplePaperTick(
       result.booksSynthetic += (bookY ? 0 : 1) + (bookN ? 0 : 1);
       if (!bookY || !bookN) {
         result.noRealBooks++;
+        result.skipped++;
+        continue;
+      }
+
+      // Live extreme-odds guard — BOTH legs must sit in the mid-band.
+      // (DB midpoint alone is not enough: we saw YES@0.001 + NO@0.996 quotes.)
+      const liveMidY = bookY.midpoint ?? (bookY.bestBid + bookY.bestAsk) / 2;
+      const liveMidN = bookN.midpoint ?? (bookN.bestBid + bookN.bestAsk) / 2;
+      if (
+        !(liveMidY >= MID_MIN && liveMidY <= MID_MAX) ||
+        !(liveMidN >= MID_MIN && liveMidN <= MID_MAX)
+      ) {
+        result.skipped++;
+        continue;
+      }
+      // Also reject degenerate tails on the touch itself.
+      if (
+        bookY.bestBid < MID_MIN ||
+        bookY.bestAsk > MID_MAX ||
+        bookN.bestBid < MID_MIN ||
+        bookN.bestAsk > MID_MAX
+      ) {
         result.skipped++;
         continue;
       }
@@ -746,8 +1092,28 @@ export async function runSimplePaperTick(
 
       const qY = quotes.find((q) => q.outcome === "YES")!;
       const qN = quotes.find((q) => q.outcome === "NO")!;
+      // Final price-band check on the actual limit prices we would rest.
+      if (
+        qY.price < MID_MIN ||
+        qY.price > MID_MAX ||
+        qN.price < MID_MIN ||
+        qN.price > MID_MAX
+      ) {
+        result.skipped++;
+        continue;
+      }
+      // Equal qty already enforced by buildDnQuotes — refuse drift.
+      if (Math.abs(qY.size - qN.size) > 1e-6) {
+        result.skipped++;
+        continue;
+      }
       const pairCost = (qY.price + qN.price) * qY.size;
       if (pairCost > available + 1e-9) {
+        result.skipped++;
+        continue;
+      }
+      // Risk: exposure cap (open inventory + resting reserve + new pair)
+      if (exposureUsed + reserved + pairCost > w.exposureLimit + 1e-9) {
         result.skipped++;
         continue;
       }
@@ -796,13 +1162,11 @@ export async function runSimplePaperTick(
         `[simple-tick] PAIR QUOTE (limit @ bid): ${qY.size} YES @ $${qY.price} + ${qN.size} NO @ $${qN.price} (set $${setPrice.toFixed(3)}) — "${(m.name ?? "").slice(0, 40)}" wallet=${w.id.slice(0, 8)}`,
       );
 
-      // Farming visibility: credit estimated LP rewards for this resting pair
-      // (same rewards table + wallets.rewards_usdc path as live).
+      // Farming visibility on new quote (resting pair) — same path as live.
       try {
         const { accrueFarmingReward } = await import("./reward-accrual.server");
         const rate = Number(m.rewards_daily_rate ?? 0) || 0;
         const midY = bookY.midpoint ?? (bookY.bestBid + bookY.bestAsk) / 2;
-        const midN = bookN.midpoint ?? (bookN.bestBid + bookN.bestAsk) / 2;
         const mid = Number.isFinite(midY) ? midY : 0.5;
         const accr = await accrueFarmingReward(sb, {
           walletId: w.id,
@@ -823,7 +1187,7 @@ export async function runSimplePaperTick(
         if (accr.ok && accr.usd > 0) {
           result.rewards += 1;
           console.log(
-            `[simple-tick] REWARD +$${accr.usd.toFixed(4)} rate/day=$${rate.toFixed(2)} midY=${midY?.toFixed?.(3) ?? mid} midN=${midN?.toFixed?.(3) ?? "—"}`,
+            `[simple-tick] REWARD +$${accr.usd.toFixed(4)} rate/day=$${rate.toFixed(2)} mid=${mid.toFixed(3)}`,
           );
         }
       } catch (e) {
@@ -832,9 +1196,79 @@ export async function runSimplePaperTick(
     }
   }
 
+  // ── PHASE 3: Accrue rewards on EXISTING resting DN pairs (not only new quotes)
+  // Rewards need orders resting on the book — re-score each open maker pair/tick.
+  try {
+    const { accrueFarmingReward } = await import("./reward-accrual.server");
+    const { data: restForRewards } = await sb
+      .from("orders")
+      .select("wallet_id,market_id,outcome,size,filled,price")
+      .in("wallet_id", walletIds)
+      .eq("paper", true)
+      .eq("side", "BUY")
+      .in("status", ["Open", "PartiallyFilled"]);
+
+    type RestKey = string;
+    const pairRest = new Map<
+      RestKey,
+      { walletId: string; marketId: string; yesSize: number; noSize: number }
+    >();
+    for (const o of restForRewards ?? []) {
+      const rem = Math.max(0, Number(o.size) - Number(o.filled));
+      if (rem < 1e-6) continue;
+      const key = `${o.wallet_id}|${o.market_id}`;
+      const cur = pairRest.get(key) ?? {
+        walletId: o.wallet_id,
+        marketId: o.market_id,
+        yesSize: 0,
+        noSize: 0,
+      };
+      if ((o.outcome ?? "").toUpperCase() === "NO") cur.noSize += rem;
+      else cur.yesSize += rem;
+      pairRest.set(key, cur);
+    }
+
+    for (const pr of pairRest.values()) {
+      // Only score true two-sided resting quotes (DN requirement for rewards).
+      if (pr.yesSize < MIN_QTY_PER_LEG || pr.noSize < MIN_QTY_PER_LEG) continue;
+      const m = marketById.get(pr.marketId);
+      if (!m?.clob_token_id_yes || !m.clob_token_id_no) continue;
+      const rate = Number(m.rewards_daily_rate ?? 0) || 0;
+      if (rate <= 0) continue;
+      const bookY = await bookFor(m.clob_token_id_yes);
+      if (!bookY) continue;
+      const mid = bookY.midpoint ?? (bookY.bestBid + bookY.bestAsk) / 2;
+      if (!(mid >= MID_MIN && mid <= MID_MAX)) continue;
+      const rewardMaxSpread = Number(m.rewards_max_spread ?? 0);
+      const maxSpread = rewardMaxSpread > 0 ? rewardMaxSpread : MAKER_MAX_SPREAD;
+      const rewardMinSize = Number(m.rewards_min_size ?? 0);
+      const minSize = Math.max(MIN_QTY_PER_LEG, Number.isFinite(rewardMinSize) ? rewardMinSize : 0);
+      const accr = await accrueFarmingReward(sb, {
+        walletId: pr.walletId,
+        marketId: pr.marketId,
+        externalMarketId: pr.marketId,
+        paper: true,
+        ratePerDay: rate,
+        intervalSec: 45,
+        midpoint: mid,
+        bestBid: bookY.bestBid,
+        bestAsk: bookY.bestAsk,
+        bidSize: Math.min(pr.yesSize, pr.noSize),
+        askSize: Math.min(pr.yesSize, pr.noSize),
+        rewardsMaxSpread: maxSpread,
+        rewardsMinSize: minSize,
+        mode: "delta_neutral",
+      });
+      if (accr.ok && accr.usd > 0) result.rewards += 1;
+    }
+  } catch (e) {
+    console.warn("[simple-tick] resting reward pass skipped:", (e as Error).message);
+  }
+
   console.log(
     `[simple-tick] user=${userId.slice(0, 8)} wallets=${wallets.length} ` +
       `quoted=${result.quoted} makerFills=${result.makerFills} exits=${result.exits} ` +
+      `rehedges=${result.rehedges} emergencyFlat=${result.emergencyFlattens} riskHalts=${result.riskHalts} ` +
       `cancelled=${result.cancelled} resting=${result.resting} skipped=${result.skipped} ` +
       `| scan=${result.scanned} held=${result.held} booksReal=${result.booksReal} ` +
       `noRealBooks=${result.noRealBooks} bestSet=${result.bestSetPrice ?? "n/a"}${result.bestName ? ` "${result.bestName.slice(0, 30)}"` : ""}`,

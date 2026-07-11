@@ -947,6 +947,8 @@ export const startPaperTradingEngines = createServerFn({ method: "POST" })
       throw new Error("No paper wallets — open dashboard to seed paper wallets first");
     }
 
+    // Paper phase (Tranche 2): all paper wallets run identical Delta-Neutral.
+    // Directional is intentionally disabled on Start — set it per-wallet later.
     const defaults = {
       mode: "delta_neutral" as const,
       engine_running: true,
@@ -966,7 +968,7 @@ export const startPaperTradingEngines = createServerFn({ method: "POST" })
       const { error: uErr } = await supabaseAdmin.from("strategy_settings").upsert(
         {
           wallet_id: w.id,
-          mode: (existing?.mode as "delta_neutral" | "directional") || defaults.mode,
+          mode: defaults.mode, // always DN for shared paper runs
           exposure_limit: Number(existing?.exposure_limit ?? defaults.exposure_limit),
           daily_loss_limit: Number(existing?.daily_loss_limit ?? defaults.daily_loss_limit),
           order_cap: Number(existing?.order_cap ?? defaults.order_cap),

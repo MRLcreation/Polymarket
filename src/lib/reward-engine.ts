@@ -63,8 +63,9 @@ export function computeReward(params: EngineParams): RewardBreakdown {
   const M = Math.max(0, 1 - Math.pow(d / s_max, 2));
   const R_base = S * Q * M;
 
-  // Extreme-odds override: force delta-neutral, I = 1, lambda = 1
-  const extremeOverride = p < 0.1 || p > 0.9;
+  // Extreme-odds: paper DN skips mids outside 0.15–0.85 for quoting; scoring
+  // treats tails as forced DN (no directional boost).
+  const extremeOverride = p < 0.15 || p > 0.85;
   const effectiveMode: EngineMode = extremeOverride ? "delta_neutral" : params.mode;
 
   let I: number;
@@ -115,7 +116,7 @@ export function suggestQuotes(p: number, halfSpread: number) {
   return {
     bid: clamp(p - half, 0, 1),
     ask: clamp(p + half, 0, 1),
-    forceTwoSided: p < 0.1 || p > 0.9,
+    forceTwoSided: p < 0.15 || p > 0.85,
   };
 }
 

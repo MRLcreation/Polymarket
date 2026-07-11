@@ -73,9 +73,10 @@ export function PaperSimPanel() {
       const avgObjective = rewardRows.length
         ? rewardRows.reduce((a, r) => a + Number(r.objective ?? 0), 0) / rewardRows.length
         : 0;
-      // Equity = free cash + LP rewards + capital locked in open positions (mark)
+      // Equity = free cash + estimated LP rewards (Σ rewards.total) + open marks.
+      // rewards_usdc column is not granted to browser client — use rewards table sum.
       const cashBalance = (walletsRes.data ?? []).reduce((a, w) => a + Number(w.balance_usdc ?? 0), 0);
-      const rewardsBalance = 0; // rewards shown via usePortfolio (server path)
+      const rewardsBalance = rewardSum;
       const seedBalance = (walletsRes.data ?? []).reduce((a, w) => a + Number(w.balance ?? 0), 0);
       const positionValue = (positionsRes.data ?? []).reduce((a, p) => a + Number(p.quantity) * Number(p.last_mark ?? p.avg_price), 0);
       const totalValue = cashBalance + rewardsBalance + positionValue;
@@ -193,11 +194,11 @@ export function PaperSimPanel() {
               <div className="text-[10px] text-muted-foreground">available to quote</div>
             </div>
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">LP Rewards</div>
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">LP Rewards (est.)</div>
               <div className={cn("text-lg font-num", (stats?.rewardsBalance ?? 0) > 0 ? "text-success" : "text-muted-foreground")}>
                 ${(stats?.rewardsBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
-              <div className="text-[10px] text-muted-foreground">earned from market making</div>
+              <div className="text-[10px] text-muted-foreground">Σ reward ticks · paper estimate, not venue cash</div>
             </div>
             <div>
               <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">In Open Positions</div>

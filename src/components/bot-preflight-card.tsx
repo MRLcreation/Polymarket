@@ -30,9 +30,10 @@ type Wallet = {
     | null;
 };
 
+// Defaults for upsert when a settings row is missing — engine stays OFF until Start.
 const PAPER_DEFAULTS = {
   mode: "delta_neutral" as const,
-  engine_running: true,
+  engine_running: false,
   exposure_limit: 5000,
   daily_loss_limit: 500,
   order_cap: 200,
@@ -41,7 +42,7 @@ const PAPER_DEFAULTS = {
 
 const LIVE_DEFAULTS = {
   mode: "delta_neutral" as const,
-  engine_running: true,
+  engine_running: false,
   exposure_limit: 500,
   daily_loss_limit: 50,
   order_cap: 50,

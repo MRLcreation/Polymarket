@@ -5,8 +5,8 @@
  *   • `rewards` tick row (score + $ total, paper flag)
  *   • `wallets.rewards_usdc` ledger bucket (unclaimed farming credit)
  *
- * $ amount ≈ market.rewards_daily_rate × (tick seconds / day) × quality score R
- * so operators see earnings grow while bots quote reward markets — same UI for paper/live.
+ * USD is an ESTIMATED share of market rate_per_day (not Polymarket cash).
+ * Caps keep paper demos trustworthy (no multi-$/tick spam).
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { computeReward } from "@/lib/reward-engine";
@@ -37,7 +37,15 @@ export type AccrueResult = {
   score: number;
   eligible: boolean;
   error?: string;
+  capped?: boolean;
 };
+
+/** Max estimated farming credit per wallet per UTC day (paper + live ledger). */
+const MAX_USD_PER_WALLET_PER_DAY = 50;
+/** Cap how much of a market's daily rate one wallet can claim in one tick. */
+const MAX_SHARE_OF_DAILY_RATE_PER_TICK = 0.02; // 2% of rate_per_day per tick max
+/** Absolute per-tick ceiling */
+const MAX_USD_PER_TICK = 0.25;
 
 /**
  * Record one farming tick and credit the wallet rewards bucket.
@@ -47,8 +55,8 @@ export async function accrueFarmingReward(
   sb: SupabaseClient,
   input: AccrueInput,
 ): Promise<AccrueResult> {
-  const rate = Number(input.ratePerDay) || 0;
-  const interval = Math.max(5, Number(input.intervalSec) || 60);
+  const rate = Math.min(Number(input.ratePerDay) || 0, 500); // ignore absurd rates
+  const interval = Math.max(5, Math.min(Number(input.intervalSec) || 60, 120));
   const sMax = Math.max(0.001, Number(input.rewardsMaxSpread) || 0.03);
   const qMin = Math.max(1, Number(input.rewardsMinSize) || 5);
   const mid = Number(input.midpoint);
@@ -72,13 +80,16 @@ export async function accrueFarmingReward(
     sigma: 0,
   });
 
-  // Pro-rate daily rate over this tick, scaled by quality score R (0..1+)
+  // Pro-rate daily rate over this tick, scaled by quality score R (0..1)
   const dayFrac = interval / 86_400;
-  const quality = Math.max(0, Math.min(1.5, breakdown.R));
-  let usd = rate > 0 ? rate * dayFrac * quality : breakdown.R * dayFrac * 10;
-  // Floor tiny visible credits so UI moves when bots quote (paper demo)
-  if (breakdown.eligible && usd > 0 && usd < 0.0001) usd = 0.0001;
+  const quality = Math.max(0, Math.min(1, breakdown.R));
+  let usd = rate > 0 ? rate * dayFrac * quality : 0;
+
+  // Hard caps so multi-wallet multi-market bots stay believable
+  const rateCap = rate * MAX_SHARE_OF_DAILY_RATE_PER_TICK;
+  usd = Math.min(usd, rateCap, MAX_USD_PER_TICK);
   usd = +usd.toFixed(6);
+
   if (!(usd > 0) || !breakdown.eligible) {
     return {
       ok: true,
@@ -86,6 +97,32 @@ export async function accrueFarmingReward(
       score: breakdown.R,
       eligible: breakdown.eligible,
     };
+  }
+
+  // Daily wallet cap (UTC day)
+  const dayStart = new Date();
+  dayStart.setUTCHours(0, 0, 0, 0);
+  const { data: dayRows } = await sb
+    .from("rewards")
+    .select("total")
+    .eq("wallet_id", input.walletId)
+    .gte("computed_at", dayStart.toISOString())
+    .limit(5000);
+  const daySum = (dayRows ?? []).reduce((s, r) => s + Number(r.total ?? 0), 0);
+  if (daySum >= MAX_USD_PER_WALLET_PER_DAY) {
+    return {
+      ok: true,
+      usd: 0,
+      score: breakdown.R,
+      eligible: true,
+      capped: true,
+    };
+  }
+  if (daySum + usd > MAX_USD_PER_WALLET_PER_DAY) {
+    usd = +(MAX_USD_PER_WALLET_PER_DAY - daySum).toFixed(6);
+  }
+  if (!(usd > 0)) {
+    return { ok: true, usd: 0, score: breakdown.R, eligible: true, capped: true };
   }
 
   const { error: insErr } = await sb.from("rewards").insert({
@@ -115,7 +152,6 @@ export async function accrueFarmingReward(
     };
   }
 
-  // Increment rewards_usdc bucket (service role / admin client preferred)
   const { data: w } = await sb
     .from("wallets")
     .select("rewards_usdc")

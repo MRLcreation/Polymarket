@@ -42,11 +42,12 @@ export function modeIconWell(isPaper: boolean) {
 }
 
 const TradingModeContext = createContext<Ctx | null>(null);
-// v2: default product surface is Live Trading Dashboard (not paper)
-const STORAGE_KEY = "trading-mode-v2";
+// v3: Paper is the safe default for new sessions / client paper phase (Tranche 2).
+// Live remains one click away via the mode toggle.
+const STORAGE_KEY = "trading-mode-v3";
 
-/** Primary product mode is Live Trading Dashboard. Paper remains optional. */
-const DEFAULT_MODE: TradingMode = "live";
+/** Default product surface is Paper (sim) until the user opts into Live. */
+const DEFAULT_MODE: TradingMode = "paper";
 
 function readStoredMode(): TradingMode {
   if (typeof window === "undefined") return DEFAULT_MODE;

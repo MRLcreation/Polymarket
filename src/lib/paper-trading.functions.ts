@@ -1234,9 +1234,16 @@ export const resetPaperState = createServerFn({ method: "POST" })
       .eq("paper_mode", true);
     if (resetErr) throw new Error(resetErr.message);
 
+    // Clean slate for a shared paper run: engines OFF, all wallets pure DN.
+    // Operator must press Start deliberately — no auto-run chaos on reset/signup.
     const { error: settingsErr } = await sb
       .from("strategy_settings")
-      .update({ engine_running: true })
+      .update({
+        engine_running: false,
+        mode: "delta_neutral",
+        extreme_odds_override: true,
+        updated_at: new Date().toISOString(),
+      })
       .in("wallet_id", ids);
     if (settingsErr) throw new Error(settingsErr.message);
 
@@ -1283,6 +1290,31 @@ export const wipeAndReseedAccount = createServerFn({ method: "POST" })
     // Seed via user-scoped RPC (auth.uid())
     const { error: seedErr } = await context.supabase.rpc("ensure_my_paper_wallets");
     if (seedErr) throw new Error(seedErr.message);
+
+    // Force every re-seeded paper wallet to identical DN config, engines OFF.
+    const { data: seeded } = await sb
+      .from("wallets")
+      .select("id")
+      .eq("user_id", context.userId)
+      .eq("paper_mode", true);
+    const seedIds = (seeded ?? []).map((w) => w.id);
+    if (seedIds.length > 0) {
+      for (const wid of seedIds) {
+        await sb.from("strategy_settings").upsert(
+          {
+            wallet_id: wid,
+            mode: "delta_neutral",
+            engine_running: false,
+            extreme_odds_override: true,
+            exposure_limit: 5000,
+            daily_loss_limit: 500,
+            order_cap: 200,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "wallet_id" },
+        );
+      }
+    }
     return { ok: true, wiped: ids.length };
   });
 

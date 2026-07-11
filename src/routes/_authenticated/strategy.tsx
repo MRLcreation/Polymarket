@@ -132,6 +132,27 @@ function StrategyPage() {
     placeholderData: (prev) => prev,
   });
 
+  // Estimated LP rewards (Σ rewards.total) — paper uses score→USD estimate, not venue cash.
+  const { data: rewardsInfo } = useQuery({
+    queryKey: ["strategy-rewards", walletId],
+    enabled: !!walletId,
+    queryFn: async () => {
+      const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+      const { data, error } = await supabase
+        .from("rewards")
+        .select("total")
+        .eq("wallet_id", walletId!)
+        .gte("computed_at", since)
+        .limit(5000);
+      if (error) throw new Error(error.message);
+      const rows = data ?? [];
+      const sum = rows.reduce((a, r) => a + Number(r.total ?? 0), 0);
+      return { sum, ticks: rows.length };
+    },
+    staleTime: 8_000,
+    refetchInterval: 12_000,
+  });
+
   const defaultLimits = isPaperWallet
     ? { lambda_dir: 1.5, daily_loss_limit: 500, exposure_limit: 5000, order_cap: 200 }
     : { lambda_dir: 1.5, daily_loss_limit: 50, exposure_limit: 500, order_cap: 50 };
@@ -480,7 +501,9 @@ function StrategyPage() {
         <div className="border-b border-border/40 px-3.5 sm:px-4 py-3">
           <h2 className="text-sm font-semibold font-display">2 · Strategy mode</h2>
           <p className="text-[11px] text-muted-foreground mt-0.5">
-            How the bot quotes YES / NO inventory
+            Paper phase focus: <strong className="text-foreground">Delta Neutral</strong> —
+            two-sided maker limits on reward markets, always hedged, farm daily rewards.
+            Directional is secondary (later).
           </p>
         </div>
         <div className="p-3.5 sm:p-4 space-y-4">
@@ -553,12 +576,33 @@ function StrategyPage() {
                 value={riskScore}
                 tone={riskScore < 35 ? "success" : "warning"}
               />
+              <div className="rounded-xl border border-success/25 bg-success/5 p-3">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  LP Rewards (24h est.)
+                </div>
+                <div
+                  className={cn(
+                    "mt-1 text-xl font-num font-bold",
+                    (rewardsInfo?.sum ?? 0) > 0 ? "text-success" : "text-muted-foreground",
+                  )}
+                >
+                  ${(rewardsInfo?.sum ?? 0).toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 4,
+                  })}
+                </div>
+                <p className="text-[10px] text-muted-foreground mt-1">
+                  {rewardsInfo?.ticks ?? 0} scored ticks · estimated share of market{" "}
+                  <span className="font-mono">rate_per_day</span> (not Polymarket USDC payout
+                  until live). DN paper accrues while two-sided limits rest.
+                </p>
+              </div>
               <div className="rounded-xl border border-border/45 bg-background/30 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-xs font-semibold">Extreme odds override</div>
                     <p className="text-[10px] text-muted-foreground mt-0.5">
-                      Stop quoting outside 0.02–0.98 · events 24h: {events24h}
+                      Engine skips mids outside 0.15–0.85 · events 24h: {events24h}
                     </p>
                   </div>
                   <Toggle

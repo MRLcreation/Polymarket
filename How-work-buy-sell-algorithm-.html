@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>How Work Buy/Sell Algorithm — PolyBoot E2E</title>
+  <style>
+    :root {
+      --bg: #f4f2fb;
+      --ink: #0f172a;
+      --muted: #64748b;
+      --card: rgba(255, 255, 255, 0.78);
+      --stroke: rgba(148, 163, 184, 0.35);
+      --violet: #7c3aed;
+      --violet-soft: rgba(124, 58, 237, 0.12);
+      --pink: #db2777;
+      --green: #059669;
+      --green-soft: rgba(5, 150, 105, 0.12);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --red: #dc2626;
+      --shadow: 0 18px 50px rgba(15, 23, 42, 0.08);
+      --radius: 18px;
+      --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+      --sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      color: var(--ink);
+      background:
+        radial-gradient(ellipse 80% 50% at 10% -10%, rgba(124, 58, 237, 0.18), transparent 50%),
+        radial-gradient(ellipse 60% 40% at 100% 0%, rgba(219, 39, 119, 0.12), transparent 45%),
+        radial-gradient(ellipse 50% 30% at 50% 100%, rgba(5, 150, 105, 0.08), transparent 40%),
+        var(--bg);
+      line-height: 1.55;
+      min-height: 100vh;
+    }
+
+    .wrap {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 28px 18px 80px;
+    }
+
+    /* Hero */
+    .hero {
+      position: relative;
+      overflow: hidden;
+      border-radius: 28px;
+      padding: 36px 28px 32px;
+      background: linear-gradient(145deg, #0f172a 0%, #1e1b4b 55%, #312e81 100%);
+      color: #f8fafc;
+      box-shadow: var(--shadow);
+      margin-bottom: 28px;
+    }
+    .hero::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 80% 20%, rgba(167, 139, 250, 0.35), transparent 40%),
+        radial-gradient(circle at 20% 80%, rgba(244, 114, 182, 0.2), transparent 35%);
+      pointer-events: none;
+    }
+    .hero-inner { position: relative; z-index: 1; }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #c4b5fd;
+      margin-bottom: 14px;
+    }
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: clamp(1.55rem, 4vw, 2.15rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+    }
+    .hero .lead {
+      margin: 0;
+      max-width: 40rem;
+      color: #cbd5e1;
+      font-size: 15px;
+    }
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 20px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #e2e8f0;
+    }
+    .pill.ok { background: rgba(16, 185, 129, 0.18); border-color: rgba(16, 185, 129, 0.35); color: #6ee7b7; }
+    .pill.warn { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.35); color: #fcd34d; }
+
+    /* Nav */
+    nav.toc {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 28px;
+    }
+    nav.toc a {
+      text-decoration: none;
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--stroke);
+      backdrop-filter: blur(10px);
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    nav.toc a:hover {
+      border-color: rgba(124, 58, 237, 0.45);
+      box-shadow: 0 4px 14px rgba(124, 58, 237, 0.12);
+    }
+
+    /* Cards */
+    section.card {
+      background: var(--card);
+      border: 1px solid var(--stroke);
+      border-radius: var(--radius);
+      padding: 22px 22px 18px;
+      margin-bottom: 18px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(14px);
+    }
+    section.card h2 {
+      margin: 0 0 6px;
+      font-size: 1.15rem;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    section.card h2 .num {
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      background: var(--violet-soft);
+      color: var(--violet);
+      font-size: 12px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+    section.card h3 {
+      margin: 18px 0 8px;
+      font-size: 0.95rem;
+      color: var(--ink);
+    }
+    section.card p,
+    section.card li {
+      color: var(--muted);
+      font-size: 14px;
+    }
+    section.card ul {
+      margin: 8px 0 0;
+      padding-left: 1.15rem;
+    }
+    section.card li { margin: 4px 0; }
+
+    /* Formula */
+    .formula {
+      margin: 12px 0;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: linear-gradient(180deg, #faf8ff, #f1f5f9);
+      border: 1px solid rgba(124, 58, 237, 0.2);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: var(--ink);
+      line-height: 1.65;
+      overflow-x: auto;
+      white-space: pre-wrap;
+    }
+    .formula .c { color: var(--violet); font-weight: 700; }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      margin: 12px 0;
+      border-radius: 14px;
+      border: 1px solid var(--stroke);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      min-width: 520px;
+    }
+    th, td {
+      padding: 10px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--stroke);
+    }
+    th {
+      background: rgba(248, 250, 252, 0.95);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-weight: 700;
+    }
+    tr:last-child td { border-bottom: 0; }
+    td { color: var(--ink); }
+    td.muted { color: var(--muted); }
+
+    /* Steps */
+    .steps {
+      display: grid;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .step {
+      display: grid;
+      grid-template-columns: 40px 1fr;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      border: 1px solid var(--stroke);
+      background: rgba(255, 255, 255, 0.55);
+    }
+    .step .n {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 14px;
+      background: var(--violet-soft);
+      color: var(--violet);
+    }
+    .step strong {
+      display: block;
+      font-size: 13.5px;
+      margin-bottom: 2px;
+      color: var(--ink);
+    }
+    .step span {
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    /* Grid cards */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 12px;
+    }
+    @media (max-width: 720px) {
+      .grid-2 { grid-template-columns: 1fr; }
+      .hero { padding: 28px 20px; }
+    }
+    .mini {
+      border-radius: 14px;
+      padding: 14px;
+      border: 1px solid var(--stroke);
+      background: rgba(255, 255, 255, 0.6);
+    }
+    .mini.paper { border-color: rgba(124, 58, 237, 0.3); background: var(--violet-soft); }
+    .mini.live { border-color: rgba(5, 150, 105, 0.3); background: var(--green-soft); }
+    .mini h4 {
+      margin: 0 0 6px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .mini p { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+    /* Flow */
+    .flow {
+      margin: 14px 0;
+      padding: 16px;
+      border-radius: 14px;
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.55;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .flow .g { color: #6ee7b7; }
+    .flow .v { color: #c4b5fd; }
+    .flow .a { color: #fcd34d; }
+
+    /* Callout */
+    .callout {
+      margin: 12px 0;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border-left: 3px solid var(--violet);
+      background: var(--violet-soft);
+      font-size: 13px;
+      color: var(--ink);
+    }
+    .callout.warn {
+      border-left-color: var(--amber);
+      background: var(--amber-soft);
+    }
+    .callout.ok {
+      border-left-color: var(--green);
+      background: var(--green-soft);
+    }
+
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .tag.buy { background: var(--green-soft); color: var(--green); }
+    .tag.sell { background: rgba(220, 38, 38, 0.12); color: var(--red); }
+    .tag.fill { background: var(--amber-soft); color: var(--amber); }
+
+    footer.page-foot {
+      margin-top: 28px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    footer.page-foot strong { color: var(--ink); }
+
+    @media print {
+      body { background: #fff; }
+      .hero { break-inside: avoid; box-shadow: none; }
+      section.card { break-inside: avoid; box-shadow: none; backdrop-filter: none; }
+      nav.toc { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+
+    <!-- HERO -->
+    <header class="hero">
+      <div class="hero-inner">
+        <div class="eyebrow">✦ PolyBoot · Polymarket Liquidity Suite</div>
+        <h1>How Work Buy / Sell Algorithm</h1>
+        <p class="lead">
+          End-to-end client guide: full working process, every major formula, Paper vs Live,
+          fills, exits, rewards, and 24×7 backend ticks — written from production code.
+        </p>
+        <div class="pills">
+          <span class="pill ok">Maker-first</span>
+          <span class="pill">Delta-neutral pair BUY</span>
+          <span class="pill">Never-lose SELL</span>
+          <span class="pill warn">Browser optional after Start</span>
+          <span class="pill">Paper + Live</span>
+        </div>
+      </div>
+    </header>
+
+    <nav class="toc" aria-label="Contents">
+      <a href="#foundation">1. Foundation</a>
+      <a href="#process">2. Full process</a>
+      <a href="#buy">3. BUY formulas</a>
+      <a href="#fill">4. FILL</a>
+      <a href="#sell">5. SELL formulas</a>
+      <a href="#reward">6. Rewards</a>
+      <a href="#live">7. Live path</a>
+      <a href="#example">8. Example</a>
+      <a href="#diagram">9. Diagram</a>
+      <a href="#faq">10. FAQ</a>
+    </nav>
+
+    <!-- 1 -->
+    <section class="card" id="foundation">
+      <h2><span class="num">1</span> Economic foundation</h2>
+      <p>
+        Polymarket markets are binary: <strong>YES</strong> and <strong>NO</strong> tokens.
+        At resolution, the winning token pays <strong>$1.00</strong> per share; the loser pays $0.
+        A complete set (1 YES + 1 NO) is always worth <strong>$1.00</strong>.
+      </p>
+
+      <div class="formula"><span class="c">Core profit identity</span>
+If Cost(YES + NO) &lt; $1.00
+then ResolutionProfit = $1.00 − Cost
+      (same profit whichever side wins)</div>
+
+      <div class="callout warn">
+        <strong>Why not market-buy both sides?</strong>
+        On real books, ask_YES + ask_NO is usually <em>&gt; $1.00</em> (you pay the spread).
+        That locks a small loss and earns <strong>no</strong> liquidity rewards.
+      </div>
+
+      <div class="callout ok">
+        <strong>PolyBoot design:</strong> act as a <strong>maker</strong> — post passive
+        <span class="tag buy">BUY</span> limits at/near the <strong>bid</strong>, wait for the market
+        to trade into you, earn spread + farming rewards.
+      </div>
+    </section>
+
+    <!-- 2 -->
+    <section class="card" id="process">
+      <h2><span class="num">2</span> Full working process (E2E)</h2>
+
+      <div class="steps">
+        <div class="step">
+          <div class="n">01</div>
+          <div>
+            <strong>Sign in</strong>
+            <span>Supabase auth. Header chooses Paper or Live (scopes wallets &amp; engines).</span>
+          </div>
+        </div>
+        <div class="step">
+          <div class="n">02</div>
+          <div>
+            <strong>Start bot</strong>
+            <span>Sets <code>strategy_settings.engine_running = true</code> for the wallet.</span>
+          </div>
+        </div>
+        <div class="step">
+          <div class="n">03</div>
+          <div>
+            <strong>Backend ticks (~30–45s)</strong>
+            <span>Embedded worker and/or <code>npm run worker</code> call paper-tick / live-tick.
+            Browser may be closed.</span>
+          </div>
+        </div>
+        <div class="step">
+          <div class="n">04</div>
+          <div>
+            <strong>Each paper tick runs 3 phases</strong>
+            <span>0 Reconcile fills → 1 Never-lose SELL → 2 New paired BUY quotes + rewards.</span>
+          </div>
+        </div>
+        <div class="step">
+          <div class="n">05</div>
+          <div>
+            <strong>Operator returns</strong>
+            <span>Dashboard shows orders, equity, Reward farming, wallet rewards ledger.</span>
+          </div>
+        </div>
+        <div class="step">
+          <div class="n">06</div>
+          <div>
+            <strong>Pause / Kill</strong>
+            <span><code>engine_running = false</code> · cancel open work as designed.</span>
+          </div>
+        </div>
+      </div>
+
+      <h3>Paper tick phases</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Phase</th>
+              <th>Name</th>
+              <th>Action</th>
+              <th>Side</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>0</strong></td>
+              <td>Reconcile</td>
+              <td>Resting maker BUYs fill if market trades through price</td>
+              <td><span class="tag fill">FILL BUY</span></td>
+            </tr>
+            <tr>
+              <td><strong>1</strong></td>
+              <td>Exit</td>
+              <td>Sell complete YES+NO set only if never-lose holds</td>
+              <td><span class="tag sell">SELL</span></td>
+            </tr>
+            <tr>
+              <td><strong>2</strong></td>
+              <td>Entry</td>
+              <td>Post paired BUY YES + BUY NO at the bid on reward markets</td>
+              <td><span class="tag buy">BUY quote</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="grid-2">
+        <div class="mini paper">
+          <h4>Paper</h4>
+          <p>Real Polymarket books · simulated ledger fills · same DN formulas · rewards ledger updates.</p>
+        </div>
+        <div class="mini live">
+          <h4>Live</h4>
+          <p>Real CLOB pUSD · post-only maker orders · risk halt · same reward visibility shape. Needs funded funder.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3 BUY -->
+    <section class="card" id="buy">
+      <h2><span class="num">3</span> BUY algorithm — formulas</h2>
+
+      <h3>3.1 Book symbols</h3>
+      <div class="formula">b = best bid
+a = best ask
+m = (a + b) / 2          // midpoint
+s = a − b                // spread
+tick = min price step
+s_max = rewards max spread (or default ~0.06)
+q_min = rewards / venue min size (shares)</div>
+
+      <h3>3.2 Passive BUY price (each leg YES / NO)</h3>
+      <div class="formula"><span class="c">// offset below mid</span>
+offset = min(s_max, s) / 2
+p_raw  = m − offset
+p_buy  = floorToTick(p_raw, tick)
+
+<span class="c">// join top of queue if we sat behind</span>
+if p_buy &lt; b:  p_buy = floorToTick(b, tick)
+if p_buy &gt; b:  p_buy = floorToTick(b, tick)
+
+<span class="c">// circuit breakers — reject leg</span>
+reject if b≤0 or a≤0 or s &lt; tick or p_buy≤0 or p_buy ≥ a</div>
+      <p>Both legs must succeed. If YES or NO fails → <strong>no pair quote</strong> (never leave a naked one-sided DN).</p>
+
+      <h3>3.3 Never-lose pair entry</h3>
+      <div class="formula">p_Y = BUY price YES
+p_N = BUY price NO
+
+ALLOW entry only if:
+    p_Y + p_N  &lt;  P_max
+    P_max ≈ 0.995  (paper may allow slightly tighter books)
+
+If equal qty q fills both legs:
+    Cost   = q × (p_Y + p_N)
+    Payout = q × 1.00     // either side wins
+    Profit = q × (1 − p_Y − p_N)  &gt;  0</div>
+
+      <h3>3.4 Size (how many shares)</h3>
+      <div class="formula">N = min(0.10 × cash,  500,  available_cash)   // pair notional $
+
+q_budget = round( N / (p_Y + p_N) )
+q_depth  = min( nearTouchDepth(YES), nearTouchDepth(NO) )
+q        = min(q_budget, q_depth)
+
+require q ≥ q_min   else skip market
+
+Orders posted:
+  BUY  YES  @ p_Y  size q
+  BUY  NO   @ p_N  size q</div>
+
+      <h3>3.5 Live DN helper form</h3>
+      <div class="formula">YES_bid = p − h
+NO_bid  = (1 − p) − h
+h = half-spread (clamped by tick &amp; rewards max spread)
+Size fitted to CLOB pUSD · postOnly GTC on Polymarket CLOB V2</div>
+    </section>
+
+    <!-- 4 FILL -->
+    <section class="card" id="fill">
+      <h2><span class="num">4</span> FILL — when a BUY becomes a position (Paper)</h2>
+      <p>Resting maker BUY is not filled just because the touch matches.</p>
+      <div class="formula"><span class="c">// strictCross (conservative / realistic)</span>
+BUY fills only if some ask price a_i satisfies:
+    a_i  &lt;  p_limit
+
+(at-touch a_i == p_limit does NOT fill — queue ahead unknown)
+
+Walk ask levels; take size
+VWAP = Σ(price × size) / Σ(size)
+
+Settle only if:
+    filledSize × VWAP  ≤  wallet_cash
+
+TTL: cancel unfilled remainder after ~90 seconds → re-quote next tick</div>
+    </section>
+
+    <!-- 5 SELL -->
+    <section class="card" id="sell">
+      <h2><span class="num">5</span> SELL algorithm — formulas</h2>
+
+      <h3>5.1 Complete set (preferred exit)</h3>
+      <div class="formula">q = min(qty_YES, qty_NO)
+Hold time ≥ 5 minutes before sell-eligible
+
+C_pair = avgPrice_YES + avgPrice_NO     // cost of one set
+V_sell = bestBid_YES + bestBid_NO       // cash if sold now
+
+SELL both legs  IFF   V_sell  ≥  C_pair
+else HOLD
+
+Profit = q × (V_sell − C_pair)  ≥  0</div>
+
+      <h3>5.2 Orphan leg (only YES or only NO)</h3>
+      <div class="formula">SELL orphan  IFF  bestBid_leg ≥ avgPrice_leg
+else HOLD</div>
+
+      <div class="callout">
+        <strong>Live:</strong> automation emphasizes maker BUY + cancel/replace + risk kill.
+        It does not intentionally dump inventory below cost. Manual ticket can SELL anytime.
+      </div>
+    </section>
+
+    <!-- 6 REWARDS -->
+    <section class="card" id="reward">
+      <h2><span class="num">6</span> Reward / farming formulas</h2>
+      <p>Same structure for Paper and Live visibility (ledger + tick audit).</p>
+      <div class="formula">s = a − b
+d = |m − p_true|
+
+S = max(0,  1 − (s / s_max)² )      // spread score
+Q = min(1,  min(q_b, q_a) / q_min ) // size score
+M = max(0,  1 − (d / s_max)² )      // mid score
+R_base = S × Q × M
+
+Delta-neutral inventory:
+  I = 1 − |w − 0.5| × 2             // peak at w = 0.5
+  λ = 1
+
+Extreme odds p &lt; 0.1 or p &gt; 0.9 → force DN, I=1, λ=1
+
+R = R_base × I × λ                  // 0 if not eligible
+
+Eligible only if s ≤ s_max and sizes ≥ q_min
+
+USD_tick = rate_per_day × (Δt / 86400) × clamp(R, 0, 1.5)
+
+→ rewards table row  +  wallets.rewards_usdc</div>
+    </section>
+
+    <!-- 7 LIVE -->
+    <section class="card" id="live">
+      <h2><span class="num">7</span> Live path layers</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Layer</th><th>Role</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>L2</strong> Market</td><td class="muted">Live book + reward min size / max spread</td></tr>
+            <tr><td><strong>L3</strong> Strategy</td><td class="muted">Delta-neutral or Directional; extreme-odds → force DN</td></tr>
+            <tr><td><strong>L4</strong> Orders</td><td class="muted">Post-only GTC; cancel-and-replace on mid drift</td></tr>
+            <tr><td><strong>L5</strong> Risk</td><td class="muted">Exposure / daily loss / order cap → cancel + halt</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="formula"><span class="c">// Risk (concept)</span>
+Σ open notional  ≤  exposure_limit
+day_pnl  &gt;  −daily_loss_limit
+open_orders  ≤  order_cap
+spendable_pUSD ≥ notional  (after dust reserve)
+
+If CLOB pUSD = $0 → clear error, no place (never invent capital)</div>
+    </section>
+
+    <!-- 8 EXAMPLE -->
+    <section class="card" id="example">
+      <h2><span class="num">8</span> Numerical example</h2>
+      <p>YES bid 0.42 / ask 0.44 · NO bid 0.55 / ask 0.57 · Cash $1,000</p>
+      <div class="formula">p_Y = 0.42,  p_N = 0.55
+sum = 0.97  &lt;  0.995  →  ENTRY OK
+
+N = min(100, 500, 1000) = 100
+q ≈ 100 / 0.97 ≈ 103 shares (then depth-capped)
+
+Cost if both fill ≈ 103 × 0.97 ≈ $99.91
+Resolution value = 103 × $1.00 = $103.00
+Edge ≈ $3.09
+
+SELL later only if bid_Y + bid_N ≥ 0.97</div>
+    </section>
+
+    <!-- 9 DIAGRAM -->
+    <section class="card" id="diagram">
+      <h2><span class="num">9</span> End-to-end diagram</h2>
+      <div class="flow"><span class="v">START BOT</span> → engine_running = true
+        │
+        ▼  <span class="a">(browser may close)</span>
+<span class="g">BACKEND TICK</span>  (~30–45s · embedded worker / npm run worker)
+        │
+        ├─► <span class="v">Paper</span>: Phase0 FILL makers → Phase1 SELL if profit → Phase2 BUY quotes + rewards
+        │
+        └─► <span class="g">Live</span>:  risk → book → DN/Dir postOnly → CLOB → rewards row
+        │
+        ▼
+DB: orders · trades · positions · rewards · cash / rewards_usdc
+        │
+        ▼
+OPERATOR returns → Dashboard / Rewards / Wallets
+        │
+        ▼
+<span class="a">PAUSE / KILL</span> → engines off</div>
+    </section>
+
+    <!-- 10 FAQ -->
+    <section class="card" id="faq">
+      <h2><span class="num">10</span> Client FAQ</h2>
+      <h3>Does the bot market-buy randomly?</h3>
+      <p>No. Default path is <strong>paired maker BUY</strong> at the bid on high-reward markets, with hard never-lose pair rules.</p>
+
+      <h3>When does it sell?</h3>
+      <p>Paper: when a complete set can be sold for <strong>at least cost</strong>, after a short hold. Live: risk/rebalance/cancel-replace and manual ticket — not forced under-cost dumps.</p>
+
+      <h3>Paper vs Live?</h3>
+      <p>Paper = real books + ledger simulation. Live = real money on Polymarket when funded. Reward UI shape is the same.</p>
+
+      <h3>Browser closed?</h3>
+      <p>Yes after Start — backend ticks keep the algorithm running on a 24×7 host. See offline 24×7 guide.</p>
+
+      <h3>Code map</h3>
+      <div class="formula">src/lib/dn-strategy.ts               BUY price + size
+src/lib/paper-tick-simple.server.ts  Paper phases 0/1/2
+src/lib/paper-matcher.server.ts      strictCross fill
+src/lib/reward-engine.ts             R = S·Q·M·I·λ
+src/lib/reward-accrual.server.ts     USD farming credit
+src/lib/live-trading.functions.ts    Live CLOB autopilot
+src/lib/background-worker.server.ts  Always-on without browser</div>
+    </section>
+
+    <!-- Summary strip -->
+    <section class="card" style="border-color: rgba(124,58,237,0.35);">
+      <h2><span class="num">★</span> One-page summary for the client</h2>
+      <ul>
+        <li><strong>BUY</strong> = paired maker bids on YES+NO only when <code>p_Y + p_N &lt; 1</code></li>
+        <li><strong>FILL</strong> = market must trade <em>through</em> your bid (paper strict-cross)</li>
+        <li><strong>SELL</strong> = complete set only when bid sum ≥ average cost (never-lose)</li>
+        <li><strong>REWARD</strong> = <code>rate/day × time × quality score R</code></li>
+        <li><strong>RUN</strong> = Start once; server ticks 24×7 if the host stays online</li>
+      </ul>
+    </section>
+
+    <footer class="page-foot">
+      <strong>PolyBoot</strong> · How Work Buy/Sell Algorithm · End to End<br />
+      Companion: <code>docs/BUY-SELL-ALGORITHM-FORMULAS.md</code> ·
+      <code>PolyBoot-Buy-Sell-Formulas-Full-Process.pdf</code> ·
+      <code>PolyBoot-Offline-24x7-Trading-Guide.pdf</code>
+    </footer>
+  </div>
+</body>
+</html>
