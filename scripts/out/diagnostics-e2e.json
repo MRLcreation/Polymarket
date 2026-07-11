@@ -1,0 +1,91 @@
+{
+  "generatedAt": "2026-07-10T23:28:29.943Z",
+  "verdict": "DIAGNOSTICS: LOGIC + UI CHECKS PASSED",
+  "results": [
+    {
+      "name": "Condition-id local lookup present",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "CLOB timeout",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "tradable field",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Not skip local when condition only",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Login",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Sample market",
+      "pass": true,
+      "detail": "cs2-wbt-justpl-2026-07-10-game2"
+    },
+    {
+      "name": "CLOB HTTP",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "CLOB body object",
+      "pass": true,
+      "detail": "Counter-Strike: WBT vs Just Players - Ma"
+    },
+    {
+      "name": "Diagnostics loads",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Ledger audit UI",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Audit ran",
+      "pass": true,
+      "detail": "table or empty"
+    },
+    {
+      "name": "Lookup by slug",
+      "pass": true,
+      "detail": "http://localhost:8080/diagnostics?slug=cs2-wbt-justpl-2026-07-10-game2"
+    },
+    {
+      "name": "Shows CLOB or local panel",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Deep link conditionId",
+      "pass": true,
+      "detail": "results or clob error visible"
+    },
+    {
+      "name": "Local row section after condition lookup",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Screenshot",
+      "pass": true,
+      "detail": "diagnostics-e2e.png"
+    },
+    {
+      "name": "No fatal errors",
+      "pass": true,
+      "detail": "clean"
+    }
+  ]
+}

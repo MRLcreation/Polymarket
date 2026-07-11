@@ -1,0 +1,168 @@
+{
+  "ok": true,
+  "at": "2026-07-10T10:54:41.459Z",
+  "app": "http://localhost:8080",
+  "liveWallet": {
+    "id": "cfc8fef7-0e9f-4294-acfd-59177c79a7b9",
+    "label": "my wallet",
+    "status": "active",
+    "balance_usdc": 0.9813,
+    "address": "0xc1216fD7C9619220C6Ac8EE6c37a7Ad2E595eFE1",
+    "paper_mode": false
+  },
+  "passed": 30,
+  "failed": 0,
+  "total": 30,
+  "results": [
+    {
+      "name": "App health",
+      "pass": true,
+      "detail": "engine=running"
+    },
+    {
+      "name": "Learner user",
+      "pass": true,
+      "detail": "67eb99b8"
+    },
+    {
+      "name": "Sign-in",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Client SELECT key col is blocked (expected)",
+      "pass": true,
+      "detail": "permission denied for table wallets"
+    },
+    {
+      "name": "Client lists live wallets without key col",
+      "pass": true,
+      "detail": "n=1"
+    },
+    {
+      "name": "Live wallet not paper_mode",
+      "pass": true,
+      "detail": "my wallet"
+    },
+    {
+      "name": "Live wallet active",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Service role: live wallet has key on file",
+      "pass": true,
+      "detail": "my wallet"
+    },
+    {
+      "name": "Can query paper orders",
+      "pass": true,
+      "detail": "n=20"
+    },
+    {
+      "name": "Can query live orders paper=false",
+      "pass": true,
+      "detail": "n=50"
+    },
+    {
+      "name": "Live order list has no paper=true rows",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Live wallet eligible for CLOB path",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Paper wallet exists separately",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Engine uses useTradingMode",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Engine filters wallets by paper_mode isPaper",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Engine filters orders by paper flag",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Engine never client-selects encrypted_private_key",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Live path uses placeTrade/placeLive",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Paper path gated on isPaper",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "BotActivityPanel gets mode prop",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "DeltaNeutralQuotesPanel gets mode prop",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Engine page no crash",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Shows Live header badge or Live ticket copy",
+      "pass": true,
+      "detail": "Polymarket LIQUIDITY SUITE L COCKPIT Bot Dashboard Live Engine Markets AUTOPILOT Bot Rules Risk Controls Copy Trading Re"
+    },
+    {
+      "name": "Does not show paper-only empty when live wallet exists",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Live wallet visible or Ticket lists Live only",
+      "pass": true,
+      "detail": "my wallet"
+    },
+    {
+      "name": "No paper tip block when live (auto cash paper logic)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "No hard JS ReferenceError",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Ticket tab Live only wallet label",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Ticket no paper cash tip",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Orders tab live-only copy",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}

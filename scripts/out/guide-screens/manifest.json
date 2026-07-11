@@ -1,0 +1,146 @@
+[
+  {
+    "id": "auth",
+    "path": "/auth",
+    "name": "Authentication",
+    "auth": false,
+    "file": "guide-screens/auth.png",
+    "ok": true
+  },
+  {
+    "id": "dashboard",
+    "path": "/",
+    "name": "Bot Dashboard",
+    "auth": true,
+    "file": "guide-screens/dashboard.png",
+    "ok": true
+  },
+  {
+    "id": "engine",
+    "path": "/engine",
+    "name": "Live Engine",
+    "auth": true,
+    "file": "guide-screens/engine.png",
+    "ok": true
+  },
+  {
+    "id": "markets",
+    "path": "/markets",
+    "name": "Markets",
+    "auth": true,
+    "file": "guide-screens/markets.png",
+    "ok": true
+  },
+  {
+    "id": "strategy",
+    "path": "/strategy",
+    "name": "Bot Rules / Strategy",
+    "auth": true,
+    "file": "guide-screens/strategy.png",
+    "ok": true
+  },
+  {
+    "id": "risk",
+    "path": "/risk",
+    "name": "Risk Controls",
+    "auth": true,
+    "file": "guide-screens/risk.png",
+    "ok": true
+  },
+  {
+    "id": "copy",
+    "path": "/copy-trading",
+    "name": "Copy Trading",
+    "auth": true,
+    "file": "guide-screens/copy.png",
+    "ok": true
+  },
+  {
+    "id": "reward-engine",
+    "path": "/reward-engine",
+    "name": "Reward Engine",
+    "auth": true,
+    "file": "guide-screens/reward-engine.png",
+    "ok": true
+  },
+  {
+    "id": "profile",
+    "path": "/profile",
+    "name": "Profile",
+    "auth": true,
+    "file": "guide-screens/profile.png",
+    "ok": true
+  },
+  {
+    "id": "wallets",
+    "path": "/wallets",
+    "name": "Wallets",
+    "auth": true,
+    "file": "guide-screens/wallets.png",
+    "ok": true
+  },
+  {
+    "id": "withdrawals",
+    "path": "/withdrawals",
+    "name": "Withdrawals",
+    "auth": true,
+    "file": "guide-screens/withdrawals.png",
+    "ok": true
+  },
+  {
+    "id": "rewards",
+    "path": "/rewards",
+    "name": "Rewards Audit",
+    "auth": true,
+    "file": "guide-screens/rewards.png",
+    "ok": true
+  },
+  {
+    "id": "analytics",
+    "path": "/analytics",
+    "name": "Analytics",
+    "auth": true,
+    "file": "guide-screens/analytics.png",
+    "ok": true
+  },
+  {
+    "id": "diagnostics",
+    "path": "/diagnostics",
+    "name": "Diagnostics",
+    "auth": true,
+    "file": "guide-screens/diagnostics.png",
+    "ok": true
+  },
+  {
+    "id": "architecture",
+    "path": "/architecture",
+    "name": "Architecture",
+    "auth": true,
+    "file": "guide-screens/architecture.png",
+    "ok": true
+  },
+  {
+    "id": "modules",
+    "path": "/modules",
+    "name": "Module Map",
+    "auth": true,
+    "file": "guide-screens/modules.png",
+    "ok": true
+  },
+  {
+    "id": "roadmap",
+    "path": "/roadmap",
+    "name": "Roadmap",
+    "auth": true,
+    "file": "guide-screens/roadmap.png",
+    "ok": true
+  },
+  {
+    "id": "admin",
+    "path": "/admin",
+    "name": "Admin",
+    "auth": true,
+    "file": "guide-screens/admin.png",
+    "ok": true
+  }
+]

@@ -1,0 +1,151 @@
+{
+  "pass": 29,
+  "fail": 0,
+  "results": [
+    {
+      "name": "App health",
+      "pass": true,
+      "detail": "1783649485543"
+    },
+    {
+      "name": "Learner ready",
+      "pass": true,
+      "detail": "67eb99b8"
+    },
+    {
+      "name": "Login",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Wallets for user",
+      "pass": true,
+      "detail": "4"
+    },
+    {
+      "name": "Open positions query",
+      "pass": true,
+      "detail": "26 open"
+    },
+    {
+      "name": "Trades 24h query",
+      "pass": true,
+      "detail": "48 trades"
+    },
+    {
+      "name": "Strategy settings",
+      "pass": true,
+      "detail": "4 rows"
+    },
+    {
+      "name": "Seed sample risk_event",
+      "pass": true,
+      "detail": "already has events"
+    },
+    {
+      "name": "Exposure math finite",
+      "pass": true,
+      "detail": "5004.795288"
+    },
+    {
+      "name": "Day PnL math finite",
+      "pass": true,
+      "detail": "46.1689"
+    },
+    {
+      "name": "Uses getRisk snapshot",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Uses emergencyStop",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Kill switch UI",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Realtime invalidate risk-snapshot",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Safe event type render",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "getRisk owner-scoped",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "getRisk soft system_logs",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "No bare a.type.replace crash path",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Strategy limits from settings",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "No crash boundary",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "On /risk",
+      "pass": true,
+      "detail": "http://localhost:8080/risk"
+    },
+    {
+      "name": "Exposure Monitor",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Daily Loss Limit",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Risk Events panel",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Infrastructure panel",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Kill switch button",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Refresh button",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Refresh click",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "No render pageerror",
+      "pass": true,
+      "detail": "none"
+    }
+  ]
+}

@@ -1,0 +1,152 @@
+{
+  "at": "2026-07-10T09:09:46.066Z",
+  "passed": 29,
+  "failed": 0,
+  "results": [
+    {
+      "name": "App health",
+      "pass": true,
+      "detail": "ok"
+    },
+    {
+      "name": "Learner user exists",
+      "pass": true,
+      "detail": "67eb99b8"
+    },
+    {
+      "name": "Sign-in",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Admin role already present",
+      "pass": true,
+      "detail": "admin"
+    },
+    {
+      "name": "has_role(admin) true",
+      "pass": true,
+      "detail": "true"
+    },
+    {
+      "name": "has_role for unknown user is falsy",
+      "pass": true,
+      "detail": "false"
+    },
+    {
+      "name": "Stats: total users",
+      "pass": true,
+      "detail": "n=11"
+    },
+    {
+      "name": "Stats: total admins",
+      "pass": true,
+      "detail": "n=1"
+    },
+    {
+      "name": "Stats: total wallets",
+      "pass": true,
+      "detail": "n=19"
+    },
+    {
+      "name": "Stats: activity 24h",
+      "pass": true,
+      "detail": "n=315"
+    },
+    {
+      "name": "Stats: signups 7d",
+      "pass": true,
+      "detail": "n=11"
+    },
+    {
+      "name": "Stats: recent signups rows",
+      "pass": true,
+      "detail": "n=5"
+    },
+    {
+      "name": "Users list profiles",
+      "pass": true,
+      "detail": "n=11"
+    },
+    {
+      "name": "Users list roles",
+      "pass": true,
+      "detail": "n=12"
+    },
+    {
+      "name": "Learner has admin in list",
+      "pass": true,
+      "detail": "admin,trader"
+    },
+    {
+      "name": "Activity wallet_activity readable",
+      "pass": true,
+      "detail": "n=50"
+    },
+    {
+      "name": "Activity system_logs readable",
+      "pass": true,
+      "detail": "n=2"
+    },
+    {
+      "name": "App blocks self-demote",
+      "pass": true,
+      "detail": "setUserAdminRole guard"
+    },
+    {
+      "name": "Grant admin to other user",
+      "pass": true,
+      "detail": "25a45e6c"
+    },
+    {
+      "name": "Revoke admin from other user",
+      "pass": true,
+      "detail": "revoked"
+    },
+    {
+      "name": "Route file admin.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file admin.index.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file admin.users.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file admin.activity.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file admin.settings.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "GET /admin responds",
+      "pass": true,
+      "detail": "HTTP 200"
+    },
+    {
+      "name": "Temp user is not admin",
+      "pass": true,
+      "detail": "false"
+    },
+    {
+      "name": "Temp cannot enumerate admin roles (or empty)",
+      "pass": true,
+      "detail": "rows=1 otherAdmins=0"
+    },
+    {
+      "name": "Cleanup temp user",
+      "pass": true,
+      "detail": "noadmin-1783674584881@polyboot.test"
+    }
+  ]
+}

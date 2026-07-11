@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>PolyBoot / Wallets — Full Memory Hand-off</title>
+  <style>
+    @page { margin: 18mm 16mm; size: A4; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 10.5pt;
+      line-height: 1.45;
+      color: #111;
+      max-width: 100%;
+      margin: 0;
+      padding: 0;
+    }
+    h1 {
+      font-size: 18pt;
+      margin: 0 0 6px;
+      border-bottom: 2px solid #1a1a2e;
+      padding-bottom: 8px;
+    }
+    h2 {
+      font-size: 12.5pt;
+      margin: 18px 0 8px;
+      color: #1a1a2e;
+      border-bottom: 1px solid #ddd;
+      padding-bottom: 3px;
+      page-break-after: avoid;
+    }
+    h3 {
+      font-size: 11pt;
+      margin: 12px 0 6px;
+      color: #333;
+      page-break-after: avoid;
+    }
+    p, li { margin: 4px 0; }
+    ul, ol { margin: 4px 0 8px; padding-left: 1.3em; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8px 0 12px;
+      font-size: 9.5pt;
+      page-break-inside: avoid;
+    }
+    th, td {
+      border: 1px solid #ccc;
+      padding: 5px 7px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #f0f2f5; font-weight: 600; }
+    code, .mono {
+      font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+      font-size: 8.5pt;
+      background: #f4f4f6;
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+    pre {
+      background: #1e1e2e;
+      color: #e8e8ef;
+      padding: 10px 12px;
+      border-radius: 6px;
+      font-size: 8pt;
+      line-height: 1.4;
+      overflow: hidden;
+      white-space: pre-wrap;
+      word-break: break-word;
+      page-break-inside: avoid;
+    }
+    pre code { background: none; color: inherit; padding: 0; }
+    blockquote {
+      margin: 8px 0;
+      padding: 8px 12px;
+      border-left: 4px solid #5b6ee1;
+      background: #f7f8fc;
+      color: #222;
+    }
+    .meta {
+      color: #555;
+      font-size: 9.5pt;
+      margin-bottom: 14px;
+    }
+    .tag {
+      display: inline-block;
+      background: #e8ecff;
+      color: #2a3a9a;
+      font-size: 8.5pt;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-right: 4px;
+    }
+    .footer-note {
+      margin-top: 20px;
+      padding-top: 10px;
+      border-top: 1px solid #ddd;
+      font-size: 8.5pt;
+      color: #666;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>PolyBoot / Wallets — Full Memory Hand-off</h1>
+  <p class="meta">
+    <span class="tag">Start → End</span>
+    <span class="tag">For Claude / other chatbots</span>
+    Generated for transfer of ideas, decisions, and file-level memory.
+  </p>
+
+  <h2>1. Project identity</h2>
+  <table>
+    <tr><th>Item</th><th>Value</th></tr>
+    <tr><td>App</td><td>Polymarket Liquidity Suite / PolyBoot (learning terminal)</td></tr>
+    <tr><td>Root path</td><td class="mono">C:\Users\mrlcr\Downloads\poly ( Last work )</td></tr>
+    <tr><td>Stack</td><td>TanStack Start/React, React Query, Supabase, wagmi/viem, Vite</td></tr>
+    <tr><td>Supabase project</td><td class="mono">cvkhceslxlcmufpucmpg</td></tr>
+    <tr><td>Dev host</td><td class="mono">http://localhost:8080</td> (health: <code>/api/public/health</code>)</td></tr>
+    <tr><td>Learner account</td><td class="mono">learner@polyboot.test</td> / <code>LearnPoly123!</code></td></tr>
+    <tr><td>Modes</td><td>Paper (ledger) + Live (on-chain pUSD / CLOB V2)</td></tr>
+  </table>
+  <p><strong>Product goals:</strong> paper + live trading, wallets/deposits, Live readiness, CLOB V2
+  (<code>@polymarket/clob-client-v2</code>), strategy, copy trading, reward-engine, Poppins (chrome) + Inter (numbers).</p>
+
+  <h2>2. User problem (this pass)</h2>
+  <blockquote>
+    <strong>/wallets</strong> → “This page didn't load / Something went wrong on our end.”<br />
+    Request: check end-to-end, fix, deep test, no bugs.
+  </blockquote>
+  <p>That UI is the <strong>root route error boundary</strong> in
+  <code>src/routes/__root.tsx</code> (<code>ErrorComponent</code>), not a 404.</p>
+
+  <h2>3. Root causes (diagnosed)</h2>
+  <p>Crashes came from <strong>client render / fragile side-paths</strong>, not a missing route:</p>
+  <ol>
+    <li><strong>Null / missing <code>address</code></strong> → <code>.slice()</code> threw (cards, short addresses, dialogs).</li>
+    <li><strong>Wagmi context</strong> — children need always-on <code>WagmiProvider</code>; must <strong>not</strong> nest a second <code>QueryClientProvider</code>.</li>
+    <li><strong>Fragile Supabase selects</strong> — e.g. <code>rewards_usdc</code> / grants if select isn’t resilient.</li>
+    <li><strong>Secondary queries throwing</strong> (tx, activity, rewards, admin) could take down the page.</li>
+    <li><strong>Uncaught <code>getUser()</code> network errors</strong> in deposit/withdrawal notification hooks.</li>
+  </ol>
+  <p><strong>Not the main issue:</strong> path is <code>/_authenticated/wallets</code> → URL <code>/wallets</code>;
+  parent has <code>ssr: false</code> + auth <code>beforeLoad</code>.</p>
+
+  <h2>4. Architecture rules (keep these)</h2>
+  <h3>Auth layout</h3>
+  <p><code>src/routes/_authenticated/route.tsx</code>: <code>ssr: false</code>, redirect to <code>/auth</code> if no user;
+  wraps <code>TradingModeProvider</code> + <code>AppShell</code>.</p>
+
+  <h3>Root providers</h3>
+  <pre><code>QueryClientProvider
+  └── WalletProvider (WagmiProvider only)
+        └── Outlet + Toaster</code></pre>
+  <ul>
+    <li>Config: <code>src/lib/wagmi.ts</code> — polygon/mainnet/base, <code>ssr: true</code>, injected connector.</li>
+    <li><strong>Never</strong> put another QueryClient inside WalletProvider.</li>
+  </ul>
+
+  <h3>Cash / balances</h3>
+  <ul>
+    <li><strong>Paper:</strong> <code>wallets.balance_usdc</code> ledger.</li>
+    <li><strong>Live:</strong> prefer on-chain <strong>pUSD</strong>, fall back to DB ledger.</li>
+    <li>pUSD (Polygon): <code>0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB</code> (see <code>src/lib/chains.ts</code>).</li>
+  </ul>
+
+  <h3>Server lists</h3>
+  <ul>
+    <li><code>listMyWallets</code> in <code>src/lib/portfolio.functions.ts</code> (service_role, filter <code>user_id</code>).</li>
+    <li>Sort: <strong>live first</strong>, then paper.</li>
+  </ul>
+
+  <h3>Soft-fail principle (wallets page)</h3>
+  <ul>
+    <li>Core list can show error banner + Retry.</li>
+    <li>Tx / activity / rewards / isAdmin: <strong>never crash the page</strong> → empty / false / zeros.</li>
+  </ul>
+
+  <h2>5. Files touched (wallets fix pass)</h2>
+  <table>
+    <tr><th>File</th><th>What / why</th></tr>
+    <tr><td><code>src/components/wallet-provider.tsx</code></td><td>Always WagmiProvider; no nested QC</td></tr>
+    <tr><td><code>src/lib/portfolio.functions.ts</code></td><td>SafeWalletRow, normalize, full/safe select, skip bad rows</td></tr>
+    <tr><td><code>src/lib/wallet.functions.ts</code></td><td>listMyTransactions/Activity soft-fail → []; update cast</td></tr>
+    <tr><td><code>src/routes/_authenticated/wallets.tsx</code></td><td>Null-safe UI, soft queries, tokens dialog conditional mount</td></tr>
+    <tr><td><code>src/hooks/use-deposit-notifications.ts</code></td><td>Catch getUser failures</td></tr>
+    <tr><td><code>src/hooks/use-withdrawal-notifications.ts</code></td><td>Same</td></tr>
+    <tr><td><code>scripts/e2e-wallets-page.mjs</code></td><td>Playwright deep smoke</td></tr>
+  </table>
+  <p><strong>Related (context):</strong> wallet-deposit-dialog, wallet-tokens-dialog, connect-wallet-button,
+  app-shell, use-portfolio, chains, admin.functions (<code>checkAmAdmin</code>).</p>
+
+  <h2>6. Concrete fix patterns</h2>
+  <h3>A. Normalize wallet rows (server)</h3>
+  <pre><code>// SafeWalletRow + normalizeWalletRow
+// address: raw.address != null ? String(raw.address) : ""
+// numbers: Number(x ?? 0) || 0
+// fullSelect includes rewards_usdc; on column errors → safeSelect
+// filter rows with id; map with try/catch; sort live before paper</code></pre>
+
+  <h3>B. Client list query</h3>
+  <pre><code>queryFn: async () => {
+  const rows = await fetchWallets({ data: {} });
+  return Array.isArray(rows) ? rows : [];
+}</code></pre>
+
+  <h3>C. shortAddr never throws</h3>
+  <pre><code>function shortAddr(addr: string | null | undefined): string {
+  if (!addr || addr.length &lt; 10) return addr || "—";
+  return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
+}</code></pre>
+
+  <h3>D. Secondary data always soft</h3>
+  <pre><code>// txs / activity: try/catch → []
+// rewards: try/catch → { unclaimed: 0, lifetime: 0 }
+// isAdmin: try/catch → false
+const rows = Array.isArray(wallets.data) ? wallets.data : [];
+const txRows = Array.isArray(txs.data) ? txs.data : [];</code></pre>
+
+  <h3>E. Tokens dialog</h3>
+  <p>Only mount when <code>tokensWallet?.address</code> is set so wagmi hooks don’t run idle.</p>
+
+  <h3>F. WalletProvider</h3>
+  <pre><code>export function WalletProvider({ children }) {
+  return (
+    &lt;WagmiProvider config={wagmiConfig}
+      reconnectOnMount={typeof window !== "undefined"}&gt;
+      {children}
+    &lt;/WagmiProvider&gt;
+  );
+}</code></pre>
+
+  <h2>7. /wallets UI (expected)</h2>
+  <ul>
+    <li><strong>Header:</strong> Live Wallets, Tx / Activity counts, Add wallet</li>
+    <li><strong>Live treasury:</strong> pUSD / USDC / USDC.e / POL / ledger / YES / NO / rewards; Sync; Claim</li>
+    <li><strong>Live cards:</strong> name, address, role, status, IMPORTED/WATCH/LIVE, on-chain pUSD, deposit/withdraw/tokens/resync</li>
+    <li><strong>Paper cards:</strong> paper pUSD, deposit/withdraw (ledger)</li>
+    <li><strong>Dialogs:</strong> generate / import / watch-only; detail + QR + key; deposit QR; claim</li>
+  </ul>
+
+  <h2>8. E2E verification</h2>
+  <p>Script: <code>node scripts/e2e-wallets-page.mjs</code><br />
+  Needs: Playwright Chromium, dev on :8080, <code>.env</code> Supabase keys.</p>
+  <p><strong>Result: 16/16 pass</strong> — no error-boundary; live + paper cards; Add / Tx / Activity / Detail / Deposit dialogs;
+  no pageerror / no render-critical console errors.<br />
+  Screenshot: <code>scripts/out/wallets-page.png</code></p>
+  <p>Learner DB shape: 1 live imported wallet + 3 paper wallets; txs + activity present.</p>
+
+  <h2>9. Broader product memory</h2>
+  <table>
+    <tr><th>Domain</th><th>Notes</th></tr>
+    <tr><td>Paper bot</td><td>DN maker / paper tick; balance_usdc; seed paper wallets</td></tr>
+    <tr><td>Live</td><td>CLOB V2; funder/deposit for EOA; fee preflight was a past blocker (fixed)</td></tr>
+    <tr><td>Markets</td><td>event.$slug + ensureMarket</td></tr>
+    <tr><td>Strategy</td><td>Engine default false until user enables</td></tr>
+    <tr><td>Copy trading</td><td>Feed + queue + copyTradeNow; needs conditionId/asset</td></tr>
+    <tr><td>Rewards</td><td>Reward-engine math + persist; E2E was green historically</td></tr>
+    <tr><td>Typography</td><td>Poppins = chrome/headings; Inter = body/numbers</td></tr>
+    <tr><td>Trading mode</td><td>Single TradingModeProvider Paper | Live</td></tr>
+    <tr><td>Money-safe</td><td>Start/stop cancel open orders</td></tr>
+    <tr><td>Keys</td><td>AES-GCM vault server-side (WALLET_ENCRYPTION_KEY)</td></tr>
+  </table>
+  <p><strong>Env key names:</strong> SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SERVICE_ROLE_KEY,
+  VITE_SUPABASE_*, WALLET_ENCRYPTION_KEY, POLYGON_RPC_URL, CRON_SECRET, POLYMARKET_WORKER_SECRET, APP_HOST.</p>
+
+  <h2>10. Known leftover / non-blockers</h2>
+  <ul>
+    <li><strong>tsc:</strong> pre-existing noise in copy-trading.functions.ts (funder_address typing).</li>
+    <li><strong>Console (dev):</strong> occasional Failed to fetch / hydration data-tsd-source — not page crash.</li>
+    <li><strong>Sync</strong> shows “Syncing…” while chain refresh runs — expected.</li>
+  </ul>
+
+  <h2>11. How to re-verify</h2>
+  <pre><code>cd "C:\Users\mrlcr\Downloads\poly ( Last work )"
+# ensure npm run dev on :8080
+node scripts/e2e-wallets-page.mjs</code></pre>
+  <p>Manual: login as learner → /wallets hard-refresh → Live treasury + cards, no error page.</p>
+
+  <h2>12. Prompt paste for Claude / other bots</h2>
+  <pre><code>You are continuing work on PolyBoot at:
+C:\Users\mrlcr\Downloads\poly ( Last work )
+
+Stack: TanStack Start, React Query, Supabase (cvkhceslxlcmufpucmpg), wagmi/viem.
+Learner: learner@polyboot.test / LearnPoly123!
+Dev: http://localhost:8080
+
+/wallets crash was fixed:
+- Root ErrorComponent = "This page didn't load"
+- Causes: null address.slice, WagmiProvider gaps, fragile selects, hard-fail secondary queries
+- Fixes: always WalletProvider(Wagmi only), listMyWallets normalize+fallback,
+  soft-fail txs/activity/rewards/admin, null-safe UI, tokens dialog conditional mount,
+  soft getUser in deposit/withdraw hooks
+- Key files: wallet-provider.tsx, portfolio.functions.ts listMyWallets,
+  wallet.functions listMyTransactions/Activity, _authenticated/wallets.tsx,
+  use-deposit/withdrawal-notifications
+- E2E: scripts/e2e-wallets-page.mjs → 16/16 pass
+- Live cash = on-chain pUSD; paper = balance_usdc
+- Soft-fail principle: secondary data never crashes the wallets page
+
+Do not re-break Wagmi by nesting QueryClient.
+Prefer service_role server fns scoped by userId for wallet lists.</code></pre>
+
+  <p class="footer-note">
+    PolyBoot wallets memory hand-off · Use sections 1–12 (or just 12 + 5–6) to continue with the same ideas in another chat.
+  </p>
+
+</body>
+</html>

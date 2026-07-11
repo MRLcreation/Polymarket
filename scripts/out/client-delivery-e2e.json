@@ -1,0 +1,531 @@
+{
+  "generatedAt": "2026-07-10T03:15:58.290Z",
+  "app": "http://localhost:8080",
+  "version": "4.2.1",
+  "learner": "learner@polyboot.test",
+  "summary": {
+    "pass": 67,
+    "fail": 0,
+    "total": 67,
+    "pagePass": 20,
+    "pageFail": 0
+  },
+  "results": [
+    {
+      "name": "SUPABASE_URL",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "SUPABASE_PUBLISHABLE_KEY",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "SUPABASE_SERVICE_ROLE_KEY",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "WALLET_ENCRYPTION_KEY",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Public health API",
+      "pass": true,
+      "detail": "db=healthy engine=running"
+    },
+    {
+      "name": "Learner ready",
+      "pass": true,
+      "detail": "67eb99b8"
+    },
+    {
+      "name": "Password login",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Admin role present",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Authenticated route files",
+      "pass": true,
+      "detail": "24 files"
+    },
+    {
+      "name": "Route file index.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file wallets.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file markets.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file risk.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file strategy.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file withdrawals.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file reward-engine.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file rewards.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file copy-trading.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file engine.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file admin.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Route file profile.tsx",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "auth.tsx exists",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Module wallet.functions.ts",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Module portfolio.functions.ts",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Module trade.functions.ts",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Module api.functions.ts",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Module admin.functions.ts",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Module reward-engine.functions.ts",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Module copy-trading.functions.ts",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Module polymarket.functions.ts",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Module key-vault.server.ts",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "DB wallets",
+      "pass": true,
+      "detail": "4 rows"
+    },
+    {
+      "name": "Live key wallet exists",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Paper wallet exists",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "wallet_transactions readable",
+      "pass": true,
+      "detail": "13"
+    },
+    {
+      "name": "positions readable",
+      "pass": true,
+      "detail": "20"
+    },
+    {
+      "name": "Auth page loads",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Auth has email field",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Auth has password field",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Bot Dashboard (/)",
+      "pass": true,
+      "detail": "2352ms · url=/"
+    },
+    {
+      "name": "Live Engine (/engine)",
+      "pass": true,
+      "detail": "2722ms · url=/engine"
+    },
+    {
+      "name": "Markets (/markets)",
+      "pass": true,
+      "detail": "3653ms · url=/markets"
+    },
+    {
+      "name": "Bot Rules / Strategy (/strategy)",
+      "pass": true,
+      "detail": "2468ms · url=/strategy"
+    },
+    {
+      "name": "Risk Center (/risk)",
+      "pass": true,
+      "detail": "2368ms · url=/risk"
+    },
+    {
+      "name": "Copy Trading (/copy-trading)",
+      "pass": true,
+      "detail": "2353ms · url=/copy-trading"
+    },
+    {
+      "name": "Reward Engine (/reward-engine)",
+      "pass": true,
+      "detail": "2361ms · url=/reward-engine"
+    },
+    {
+      "name": "Profile (/profile)",
+      "pass": true,
+      "detail": "2437ms · url=/profile"
+    },
+    {
+      "name": "Wallets (/wallets)",
+      "pass": true,
+      "detail": "2336ms · url=/wallets"
+    },
+    {
+      "name": "Withdrawals (/withdrawals)",
+      "pass": true,
+      "detail": "2356ms · url=/withdrawals"
+    },
+    {
+      "name": "Rewards Audit (/rewards)",
+      "pass": true,
+      "detail": "2390ms · url=/rewards"
+    },
+    {
+      "name": "Analytics (/analytics)",
+      "pass": true,
+      "detail": "2400ms · url=/analytics"
+    },
+    {
+      "name": "Diagnostics (/diagnostics)",
+      "pass": true,
+      "detail": "2370ms · url=/diagnostics"
+    },
+    {
+      "name": "Architecture (/architecture)",
+      "pass": true,
+      "detail": "2340ms · url=/architecture"
+    },
+    {
+      "name": "Module Map (/modules)",
+      "pass": true,
+      "detail": "2381ms · url=/modules"
+    },
+    {
+      "name": "Roadmap (/roadmap)",
+      "pass": true,
+      "detail": "2349ms · url=/roadmap"
+    },
+    {
+      "name": "Event detail trade path",
+      "pass": true,
+      "detail": "http://localhost:8080/event/world-cup-winner"
+    },
+    {
+      "name": "Admin Dashboard (/admin)",
+      "pass": true,
+      "detail": "admin UI"
+    },
+    {
+      "name": "Admin Users (/admin/users)",
+      "pass": true,
+      "detail": "admin UI"
+    },
+    {
+      "name": "Admin Activity (/admin/activity)",
+      "pass": true,
+      "detail": "admin UI"
+    },
+    {
+      "name": "Admin Settings (/admin/settings)",
+      "pass": true,
+      "detail": "admin UI"
+    },
+    {
+      "name": "Unauthenticated /wallets → auth",
+      "pass": true,
+      "detail": "http://localhost:8080/auth"
+    },
+    {
+      "name": "No critical pageerrors across suite",
+      "pass": true,
+      "detail": "none"
+    },
+    {
+      "name": "Script e2e-wallets-full-deep.mjs",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Script e2e-markets-speed.mjs",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Script e2e-withdrawals-deep.mjs",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Script e2e-risk-deep.mjs",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Script e2e-market-trade-deep.mjs",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "pageReport": [
+    {
+      "path": "/",
+      "name": "Bot Dashboard",
+      "pass": true,
+      "ms": 2352,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/engine",
+      "name": "Live Engine",
+      "pass": true,
+      "ms": 2722,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/markets",
+      "name": "Markets",
+      "pass": true,
+      "ms": 3653,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/strategy",
+      "name": "Bot Rules / Strategy",
+      "pass": true,
+      "ms": 2468,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/risk",
+      "name": "Risk Center",
+      "pass": true,
+      "ms": 2368,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/copy-trading",
+      "name": "Copy Trading",
+      "pass": true,
+      "ms": 2353,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/reward-engine",
+      "name": "Reward Engine",
+      "pass": true,
+      "ms": 2361,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/profile",
+      "name": "Profile",
+      "pass": true,
+      "ms": 2437,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/wallets",
+      "name": "Wallets",
+      "pass": true,
+      "ms": 2336,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/withdrawals",
+      "name": "Withdrawals",
+      "pass": true,
+      "ms": 2356,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/rewards",
+      "name": "Rewards Audit",
+      "pass": true,
+      "ms": 2390,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/analytics",
+      "name": "Analytics",
+      "pass": true,
+      "ms": 2400,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/diagnostics",
+      "name": "Diagnostics",
+      "pass": true,
+      "ms": 2370,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/architecture",
+      "name": "Architecture",
+      "pass": true,
+      "ms": 2340,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/modules",
+      "name": "Module Map",
+      "pass": true,
+      "ms": 2381,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/roadmap",
+      "name": "Roadmap",
+      "pass": true,
+      "ms": 2349,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true
+    },
+    {
+      "path": "/admin",
+      "name": "Admin Dashboard",
+      "pass": true,
+      "admin": true,
+      "gated": false
+    },
+    {
+      "path": "/admin/users",
+      "name": "Admin Users",
+      "pass": true,
+      "admin": true,
+      "gated": false
+    },
+    {
+      "path": "/admin/activity",
+      "name": "Admin Activity",
+      "pass": true,
+      "admin": true,
+      "gated": false
+    },
+    {
+      "path": "/admin/settings",
+      "name": "Admin Settings",
+      "pass": true,
+      "admin": true,
+      "gated": false
+    }
+  ],
+  "verdict": "READY FOR CLIENT DELIVERY — all automated checks passed",
+  "notes": [
+    "Live CLOB posts require funded pUSD on Polygon (ops, not a missing page).",
+    "WebSocket may show degraded; app uses poll fallbacks.",
+    "Run fix-wallet-status-protect.sql in Supabase for ideal soft-delete via status column.",
+    "Hard-refresh client browsers after deploy."
+  ]
+}

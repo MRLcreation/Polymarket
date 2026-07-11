@@ -1,0 +1,322 @@
+{
+  "pass": 63,
+  "fail": 0,
+  "results": [
+    {
+      "name": "App health",
+      "pass": true,
+      "detail": "db=healthy"
+    },
+    {
+      "name": "WALLET_ENCRYPTION_KEY",
+      "pass": true,
+      "detail": "len=64"
+    },
+    {
+      "name": "Learner ready",
+      "pass": true,
+      "detail": "67eb99b8"
+    },
+    {
+      "name": "Password login",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Admin list wallets",
+      "pass": true,
+      "detail": "4 rows"
+    },
+    {
+      "name": "Has paper wallet",
+      "pass": true,
+      "detail": "Edge Liquidity $8489.86"
+    },
+    {
+      "name": "Has live key wallet",
+      "pass": true,
+      "detail": "my wallet key=YES"
+    },
+    {
+      "name": "Client cannot read encrypted keys",
+      "pass": true,
+      "detail": "blocked: permission denied for table wallets"
+    },
+    {
+      "name": "Client safe list",
+      "pass": true,
+      "detail": "4 rows"
+    },
+    {
+      "name": "All wallets have address",
+      "pass": true,
+      "detail": "ok"
+    },
+    {
+      "name": "Paper deposit balance update",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Insert deposit transaction",
+      "pass": true,
+      "detail": "081cdb27"
+    },
+    {
+      "name": "Paper withdraw balance update",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Insert withdraw transaction",
+      "pass": true,
+      "detail": "b8401b13"
+    },
+    {
+      "name": "Ledger math deposit-withdraw",
+      "pass": true,
+      "detail": "before=8489.8608 → dep+12.5 → wd-5 = 8497.3608"
+    },
+    {
+      "name": "Insert activity events",
+      "pass": true,
+      "detail": "2 events"
+    },
+    {
+      "name": "List transactions (user_id)",
+      "pass": true,
+      "detail": "10 txs"
+    },
+    {
+      "name": "List activity",
+      "pass": true,
+      "detail": "30 events"
+    },
+    {
+      "name": "Encrypt private key",
+      "pass": true,
+      "detail": "ciphertext_len=128"
+    },
+    {
+      "name": "Decrypt round-trip",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Persist encrypted key wallet",
+      "pass": true,
+      "detail": "bfc656ef"
+    },
+    {
+      "name": "Key still in DB after insert",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Decrypt from DB",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Address persisted",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Soft-archive status=disabled",
+      "pass": true,
+      "detail": "disabled"
+    },
+    {
+      "name": "Key preserved after archive",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Key still decrypts when archived",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Restore to active",
+      "pass": true,
+      "detail": "active/Healthy"
+    },
+    {
+      "name": "Key preserved after restore",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Code: key wallets soft-delete only",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Find archived by address",
+      "pass": true,
+      "detail": "disabled"
+    },
+    {
+      "name": "Reclaim reactivates same row",
+      "pass": true,
+      "detail": "E2E Vault Safety (reclaimed)"
+    },
+    {
+      "name": "No duplicate wallet rows",
+      "pass": true,
+      "detail": "count=1"
+    },
+    {
+      "name": "Load all user transactions",
+      "pass": true,
+      "detail": "10 rows"
+    },
+    {
+      "name": "Has deposit and/or withdraw txs",
+      "pass": true,
+      "detail": "withdraw,deposit"
+    },
+    {
+      "name": "TX rows well-formed",
+      "pass": true,
+      "detail": "ok"
+    },
+    {
+      "name": "TX address/hash null-safe for UI",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Polygon RPC eth_getBalance",
+      "pass": true,
+      "detail": "wei=0xf5cf71c9ac69eb38"
+    },
+    {
+      "name": "generateWallet encrypts key",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "importWallet encrypts key",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "SAFE_WALLET_SELECT no ciphertext",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "deleteWallet soft path",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "restoreWallet export",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "listMyTransactions soft-fail",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "listMyActivity soft-fail",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "listMyWallets normalize",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI restoreWallet wired",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI soft-delete confirm",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI txRows null-safe",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "depositFunds + withdrawFunds",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Browser session token",
+      "pass": true,
+      "detail": "ok"
+    },
+    {
+      "name": "No crash boundary",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "On /wallets",
+      "pass": true,
+      "detail": "http://localhost:8080/wallets"
+    },
+    {
+      "name": "Live treasury UI",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Add wallet UI",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Paper or live cards",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Tx dialog opens",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Tx dialog has rows or empty state",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Activity dialog opens",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Add wallet dialog",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "No render pageerror",
+      "pass": true,
+      "detail": "none"
+    },
+    {
+      "name": "Cleanup E2E vault wallet",
+      "pass": true,
+      "detail": "bfc656ef"
+    },
+    {
+      "name": "Learner live key wallet still present",
+      "pass": true,
+      "detail": "my wallet"
+    }
+  ],
+  "pageErrors": []
+}

@@ -1,0 +1,121 @@
+{
+  "pass": 23,
+  "fail": 0,
+  "results": [
+    {
+      "name": "App health",
+      "pass": true,
+      "detail": "59ms"
+    },
+    {
+      "name": "Gamma events limit=36 (optional probe)",
+      "pass": true,
+      "detail": "1228ms · 36 rows · 6479KB"
+    },
+    {
+      "name": "Slim payload smaller than raw",
+      "pass": true,
+      "detail": "raw=6479KB slim≈128KB"
+    },
+    {
+      "name": "Events have nested markets",
+      "pass": true,
+      "detail": "36/36"
+    },
+    {
+      "name": "Server events cache TTL",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Fetch timeout",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Slim parse (no description bloat)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Markets page limit 36",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Skeleton loading",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Lazy images",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "staleTime >= 30s",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "refetchOnWindowFocus false",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Event card links to /event/$slug",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "On /markets",
+      "pass": true,
+      "detail": "http://localhost:8080/markets"
+    },
+    {
+      "name": "Markets first interactive < 12s",
+      "pass": true,
+      "detail": "2199ms"
+    },
+    {
+      "name": "Event cards loaded < 20s",
+      "pass": true,
+      "detail": "3296ms · 36 cards"
+    },
+    {
+      "name": "Filters UI present",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "No crash boundary",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Search filter reduces results",
+      "pass": true,
+      "detail": "before=36 after=0"
+    },
+    {
+      "name": "Event page opens",
+      "pass": true,
+      "detail": "http://localhost:8080/event/world-cup-winner"
+    },
+    {
+      "name": "Event trade UI",
+      "pass": true,
+      "detail": "ok"
+    },
+    {
+      "name": "Second /markets load < 10s (cache)",
+      "pass": true,
+      "detail": "2697ms"
+    },
+    {
+      "name": "No render pageerror",
+      "pass": true,
+      "detail": "none"
+    }
+  ]
+}

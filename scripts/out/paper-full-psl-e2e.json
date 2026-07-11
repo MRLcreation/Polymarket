@@ -1,0 +1,481 @@
+{
+  "ok": true,
+  "at": "2026-07-10T10:04:40.717Z",
+  "app": "http://localhost:8080",
+  "userId": "67eb99b8-bdc3-4ce8-8607-638e1b83d8fb",
+  "paperWallets": [
+    {
+      "id": "faca3414-9307-4535-a619-91dcdf4a13be",
+      "label": "Prime Maker",
+      "cash": 7801.232
+    },
+    {
+      "id": "59718852-bb00-45d8-81e6-ff97a56465ff",
+      "label": "Edge Liquidity",
+      "cash": 7471.5106
+    },
+    {
+      "id": "ab4fb15a-e896-4ec4-90d6-ba8e78ed2b54",
+      "label": "Directional Alpha",
+      "cash": 7557.0745
+    }
+  ],
+  "buyOrderId": "a79daa25-4357-4022-966c-36c0e9addbe7",
+  "pages": [
+    {
+      "path": "/",
+      "name": "Dashboard",
+      "pass": true,
+      "ms": 2182,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/engine",
+      "name": "Live Engine",
+      "pass": true,
+      "ms": 2780,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/markets",
+      "name": "Markets",
+      "pass": true,
+      "ms": 3327,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/strategy",
+      "name": "Bot Rules",
+      "pass": true,
+      "ms": 2202,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/risk",
+      "name": "Risk",
+      "pass": true,
+      "ms": 2097,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/copy-trading",
+      "name": "Copy Trading",
+      "pass": true,
+      "ms": 2090,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/reward-engine",
+      "name": "Reward Score",
+      "pass": true,
+      "ms": 3316,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/rewards",
+      "name": "Rewards Audit",
+      "pass": true,
+      "ms": 2124,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/wallets",
+      "name": "Wallets",
+      "pass": true,
+      "ms": 2142,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/withdrawals",
+      "name": "Withdrawals",
+      "pass": true,
+      "ms": 2129,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/analytics",
+      "name": "Analytics",
+      "pass": true,
+      "ms": 2121,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/diagnostics",
+      "name": "Diagnostics",
+      "pass": true,
+      "ms": 2110,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/profile",
+      "name": "Profile",
+      "pass": true,
+      "ms": 2150,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/architecture",
+      "name": "Architecture",
+      "pass": true,
+      "ms": 2108,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/modules",
+      "name": "Modules",
+      "pass": true,
+      "ms": 2134,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    },
+    {
+      "path": "/roadmap",
+      "name": "Roadmap",
+      "pass": true,
+      "ms": 2095,
+      "crashed": false,
+      "onAuth": false,
+      "matched": true,
+      "jsErrors": []
+    }
+  ],
+  "passed": 58,
+  "failed": 0,
+  "total": 58,
+  "results": [
+    {
+      "name": "App health",
+      "pass": true,
+      "detail": "engine=running db=healthy rt=healthy"
+    },
+    {
+      "name": "Database healthy",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Trading engine running",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Realtime healthy",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Learner exists",
+      "pass": true,
+      "detail": "67eb99b8"
+    },
+    {
+      "name": "Password login",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Active wallets",
+      "pass": true,
+      "detail": "n=4"
+    },
+    {
+      "name": "Paper wallets ≥ 1",
+      "pass": true,
+      "detail": "n=3"
+    },
+    {
+      "name": "Paper cash funded",
+      "pass": true,
+      "detail": "total=$22829.82"
+    },
+    {
+      "name": "Paper wallet · Prime Maker",
+      "pass": true,
+      "detail": "$7801.23"
+    },
+    {
+      "name": "Paper wallet · Edge Liquidity",
+      "pass": true,
+      "detail": "$7471.51"
+    },
+    {
+      "name": "Paper wallet · Directional Alpha",
+      "pass": true,
+      "detail": "$7557.07"
+    },
+    {
+      "name": "Paper engines running",
+      "pass": true,
+      "detail": "3/3"
+    },
+    {
+      "name": "Mode delta_neutral",
+      "pass": true,
+      "detail": "3 wallets"
+    },
+    {
+      "name": "CRON_SECRET configured",
+      "pass": true,
+      "detail": "len=64"
+    },
+    {
+      "name": "paper-tick authorized + ok",
+      "pass": true,
+      "detail": "HTTP 200 · {\"ok\":true,\"ticked\":6,\"fills\":4,\"placed\":80,\"entries\":40,\"exits\":0}"
+    },
+    {
+      "name": "Fillable CLOB market",
+      "pass": true,
+      "detail": "Will France win the 2026 FIFA World Cup?"
+    },
+    {
+      "name": "Market row in DB",
+      "pass": true,
+      "detail": "c832aaed"
+    },
+    {
+      "name": "Insert Open paper order",
+      "pass": true,
+      "detail": "a79daa25"
+    },
+    {
+      "name": "BUY settled",
+      "pass": true,
+      "detail": "status=Filled filled=8.008"
+    },
+    {
+      "name": "Cash debited after BUY",
+      "pass": true,
+      "detail": "$7801.23 → $7594.07"
+    },
+    {
+      "name": "Open position after BUY",
+      "pass": true,
+      "detail": "qty=1095.7115"
+    },
+    {
+      "name": "Engine order list includes BUY",
+      "pass": true,
+      "detail": "n=50"
+    },
+    {
+      "name": "RLS user can read own paper order",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Recent paper fills (30m)",
+      "pass": true,
+      "detail": "n=20"
+    },
+    {
+      "name": "Has recent fill rows",
+      "pass": true,
+      "detail": "BUY 8.008@0.99"
+    },
+    {
+      "name": "Open paper orders readable",
+      "pass": true,
+      "detail": "n=48"
+    },
+    {
+      "name": "Open positions readable",
+      "pass": true,
+      "detail": "n=57"
+    },
+    {
+      "name": "Session injected for Playwright",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Dashboard (/)",
+      "pass": true,
+      "detail": "2182ms"
+    },
+    {
+      "name": "Live Engine (/engine)",
+      "pass": true,
+      "detail": "2780ms"
+    },
+    {
+      "name": "Markets (/markets)",
+      "pass": true,
+      "detail": "3327ms"
+    },
+    {
+      "name": "Bot Rules (/strategy)",
+      "pass": true,
+      "detail": "2202ms"
+    },
+    {
+      "name": "Risk (/risk)",
+      "pass": true,
+      "detail": "2097ms"
+    },
+    {
+      "name": "Copy Trading (/copy-trading)",
+      "pass": true,
+      "detail": "2090ms"
+    },
+    {
+      "name": "Reward Score (/reward-engine)",
+      "pass": true,
+      "detail": "3316ms"
+    },
+    {
+      "name": "Rewards Audit (/rewards)",
+      "pass": true,
+      "detail": "2124ms"
+    },
+    {
+      "name": "Wallets (/wallets)",
+      "pass": true,
+      "detail": "2142ms"
+    },
+    {
+      "name": "Withdrawals (/withdrawals)",
+      "pass": true,
+      "detail": "2129ms"
+    },
+    {
+      "name": "Analytics (/analytics)",
+      "pass": true,
+      "detail": "2121ms"
+    },
+    {
+      "name": "Diagnostics (/diagnostics)",
+      "pass": true,
+      "detail": "2110ms"
+    },
+    {
+      "name": "Profile (/profile)",
+      "pass": true,
+      "detail": "2150ms"
+    },
+    {
+      "name": "Architecture (/architecture)",
+      "pass": true,
+      "detail": "2108ms"
+    },
+    {
+      "name": "Modules (/modules)",
+      "pass": true,
+      "detail": "2134ms"
+    },
+    {
+      "name": "Roadmap (/roadmap)",
+      "pass": true,
+      "detail": "2095ms"
+    },
+    {
+      "name": "Dashboard no crash",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Shows Paper or wallet balance chrome",
+      "pass": true,
+      "detail": "Polymarket LIQUIDITY SUITE COCKPIT Bot Dashboard Live Engine Markets AUTOPILOT B"
+    },
+    {
+      "name": "Start/Pause or engine controls present",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Wallets page lists Paper",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Wallets shows a known paper label",
+      "pass": true,
+      "detail": "Prime Maker, Edge Liquidity, Directional Alpha"
+    },
+    {
+      "name": "Engine page usable",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Reward page step UX",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Markets has event links",
+      "pass": true,
+      "detail": "n=36"
+    },
+    {
+      "name": "Event trade page",
+      "pass": true,
+      "detail": "/event/world-cup-winner"
+    },
+    {
+      "name": "Mobile /",
+      "pass": true,
+      "detail": "1233 chars"
+    },
+    {
+      "name": "Mobile /markets",
+      "pass": true,
+      "detail": "7322 chars"
+    },
+    {
+      "name": "Mobile /wallets",
+      "pass": true,
+      "detail": "487 chars"
+    },
+    {
+      "name": "Mobile /engine",
+      "pass": true,
+      "detail": "1422 chars"
+    }
+  ]
+}

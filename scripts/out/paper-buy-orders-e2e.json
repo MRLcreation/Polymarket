@@ -1,0 +1,124 @@
+{
+  "at": "2026-07-10T10:53:33.599Z",
+  "orderId": "d95dd130-375f-453a-983b-12ad068e2100",
+  "marketId": "c832aaed-cd57-4083-815b-4ce8c38bf2c3",
+  "walletId": "59718852-bb00-45d8-81e6-ff97a56465ff",
+  "finalStatus": "Filled",
+  "filled": 8.008,
+  "cashBefore": 8310.0903,
+  "cashAfter": 8302.1624,
+  "passed": 22,
+  "failed": 0,
+  "results": [
+    {
+      "name": "App health",
+      "pass": true,
+      "detail": "\"ok\""
+    },
+    {
+      "name": "Sign-in",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Paper wallets exist",
+      "pass": true,
+      "detail": "n=3"
+    },
+    {
+      "name": "Paper cash > $5",
+      "pass": true,
+      "detail": "$8310.09 on Edge Liquidity"
+    },
+    {
+      "name": "Found fillable market",
+      "pass": true,
+      "detail": "Will France win the 2026 FIFA World Cup?"
+    },
+    {
+      "name": "Live book has depth",
+      "pass": true,
+      "detail": "asks=196 bids=153"
+    },
+    {
+      "name": "Market in DB",
+      "pass": true,
+      "detail": "c832aaed"
+    },
+    {
+      "name": "Would fill on book",
+      "pass": true,
+      "detail": "filledSize=8.008 slices=1 @ ~$0.99"
+    },
+    {
+      "name": "Insert paper order (Open)",
+      "pass": true,
+      "detail": "d95dd130"
+    },
+    {
+      "name": "Settled to Filled/Partial",
+      "pass": true,
+      "detail": "status=Filled filled=8.008"
+    },
+    {
+      "name": "Cash decreased",
+      "pass": true,
+      "detail": "before=$8310.09 after=$8302.16 drop=$7.93"
+    },
+    {
+      "name": "Open position after BUY",
+      "pass": true,
+      "detail": "qty=624.6470 rows=1"
+    },
+    {
+      "name": "Open-only list would MISS filled market buy (expected)",
+      "pass": true,
+      "detail": "openOnly=0 status=Filled"
+    },
+    {
+      "name": "Engine order list includes this BUY",
+      "pass": true,
+      "detail": "status=Filled among 50 rows"
+    },
+    {
+      "name": "Engine has Filled history section data",
+      "pass": true,
+      "detail": "recentFilled=44 resting=6"
+    },
+    {
+      "name": "Dashboard orders panel includes BUY",
+      "pass": true,
+      "detail": "found in 30 rows"
+    },
+    {
+      "name": "Order row paper=true",
+      "pass": true,
+      "detail": "paper=true"
+    },
+    {
+      "name": "Order filled > 0",
+      "pass": true,
+      "detail": "filled=8.008/8.008"
+    },
+    {
+      "name": "User JWT can SELECT own order (RLS)",
+      "pass": true,
+      "detail": "Filled"
+    },
+    {
+      "name": "Equity = cash + positions (approx)",
+      "pass": true,
+      "detail": "cash=$8302.16 + pos≈$2008.71 → equity≈$10310.88"
+    },
+    {
+      "name": "SELL settled + cash up",
+      "pass": true,
+      "detail": "cash now=$8302.20"
+    },
+    {
+      "name": "SELL visible in order history query",
+      "pass": true,
+      "detail": "Filled"
+    }
+  ]
+}

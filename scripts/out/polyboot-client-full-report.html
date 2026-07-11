@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>PolyBoot — Full Delivery Report (Start to End)</title>
+  <style>
+    @page { margin: 14mm 12mm; size: A4; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Segoe UI", Calibri, system-ui, sans-serif;
+      font-size: 9.5pt;
+      line-height: 1.4;
+      color: #111;
+      margin: 0;
+    }
+    .cover {
+      border: 2px solid #0f172a;
+      padding: 28px 24px;
+      margin-bottom: 18px;
+      page-break-after: always;
+      background: linear-gradient(180deg, #0f172a 0%, #1e293b 100%);
+      color: #f8fafc;
+    }
+    .cover h1 { font-size: 22pt; margin: 0 0 8px; color: #fff; border: none; }
+    .cover .sub { font-size: 12pt; color: #94a3b8; margin-bottom: 18px; }
+    .cover .box {
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-top: 10px;
+    }
+    .cover table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    .cover td { padding: 4px 0; color: #e2e8f0; font-size: 9.5pt; border: none; }
+    .cover td:first-child { color: #94a3b8; width: 34%; }
+    .badge {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 8pt;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .b-ok { background: #dcfce7; color: #166534; }
+    .b-pend { background: #fef3c7; color: #92400e; }
+    .b-ext { background: #e0e7ff; color: #3730a3; }
+    .b-info { background: #e2e8f0; color: #334155; }
+    h1 {
+      font-size: 16pt;
+      margin: 0 0 6px;
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 6px;
+    }
+    h2 {
+      font-size: 12pt;
+      margin: 16px 0 6px;
+      color: #0f172a;
+      border-bottom: 1px solid #cbd5e1;
+      padding-bottom: 3px;
+      page-break-after: avoid;
+    }
+    h3 {
+      font-size: 10.5pt;
+      margin: 12px 0 5px;
+      color: #1e293b;
+      page-break-after: avoid;
+    }
+    p, li { margin: 3px 0; }
+    ul, ol { margin: 3px 0 8px; padding-left: 1.25em; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 6px 0 10px;
+      font-size: 8.5pt;
+    }
+    th, td {
+      border: 1px solid #cbd5e1;
+      padding: 4px 6px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #f1f5f9; font-weight: 600; }
+    tr:nth-child(even) td { background: #f8fafc; }
+    code {
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 8pt;
+      background: #f1f5f9;
+      padding: 0 3px;
+      border-radius: 2px;
+    }
+    pre {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 7.5pt;
+      white-space: pre-wrap;
+      word-break: break-word;
+      page-break-inside: avoid;
+    }
+    .toc a { color: #0f172a; text-decoration: none; }
+    .toc li { margin: 2px 0; }
+    .summary-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 8px;
+      margin: 10px 0 14px;
+    }
+    .sum-card {
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 10px;
+      page-break-inside: avoid;
+    }
+    .sum-card .n { font-size: 20pt; font-weight: 800; line-height: 1; }
+    .sum-card .l { font-size: 8pt; color: #64748b; text-transform: uppercase; letter-spacing: 0.06em; margin-top: 4px; }
+    .ok-n { color: #16a34a; }
+    .pend-n { color: #d97706; }
+    .all-n { color: #2563eb; }
+    .note {
+      background: #fffbeb;
+      border-left: 4px solid #f59e0b;
+      padding: 8px 10px;
+      margin: 8px 0;
+      font-size: 8.5pt;
+    }
+    .ok-box {
+      background: #f0fdf4;
+      border-left: 4px solid #22c55e;
+      padding: 8px 10px;
+      margin: 8px 0;
+      font-size: 8.5pt;
+    }
+    .pend-box {
+      background: #fff7ed;
+      border-left: 4px solid #f97316;
+      padding: 8px 10px;
+      margin: 8px 0;
+      font-size: 8.5pt;
+    }
+    .footer {
+      margin-top: 16px;
+      padding-top: 8px;
+      border-top: 1px solid #cbd5e1;
+      font-size: 8pt;
+      color: #64748b;
+    }
+    .page-break { page-break-before: always; }
+  </style>
+</head>
+<body>
+
+<!-- ===================== COVER ===================== -->
+<div class="cover">
+  <div style="font-size:9pt; letter-spacing:0.12em; text-transform:uppercase; color:#94a3b8; margin-bottom:10px;">
+    Client Delivery Report · Confidential
+  </div>
+  <h1>PolyBoot / Polymarket Liquidity Suite</h1>
+  <div class="sub">Full Start-to-End Delivery Report — Everything Built, Working &amp; Pending</div>
+  <div class="box">
+    <table>
+      <tr><td>Product</td><td>Institutional market-making learning terminal for Polymarket (Paper + Live)</td></tr>
+      <tr><td>Project path</td><td>Downloads\poly ( Last work )</td></tr>
+      <tr><td>Stack</td><td>TanStack Start / React · React Query · Supabase · wagmi/viem · Vite</td></tr>
+      <tr><td>Supabase</td><td>Project cvkhceslxlcmufpucmpg</td></tr>
+      <tr><td>Local app</td><td>http://localhost:8080</td></tr>
+      <tr><td>Learner login</td><td>learner@polyboot.test</td></tr>
+      <tr><td>Report date</td><td>10 July 2026</td></tr>
+      <tr><td>Report type</td><td>Complete delivery inventory (no gaps) — Working vs Pending</td></tr>
+    </table>
+  </div>
+  <div class="box" style="margin-top:12px;">
+    <strong style="color:#fff;">How to read this report</strong>
+    <p style="margin:6px 0 0; color:#cbd5e1; font-size:9pt;">
+      <span class="badge b-ok" style="margin-right:4px;">Working</span> Verified in app and/or automated E2E<br/>
+      <span class="badge b-pend" style="margin-right:4px;">Pending</span> Needs user action, external funds, or remaining polish<br/>
+      <span class="badge b-ext" style="margin-right:4px;">External</span> Depends on Polymarket / chain / user wallet — not pure code
+    </p>
+  </div>
+</div>
+
+<!-- ===================== EXEC SUMMARY ===================== -->
+<h1>1. Executive summary</h1>
+<p>
+  PolyBoot is a full <strong>Paper + Live</strong> trading desk for Polymarket market-making education.
+  Across the engagement we implemented and hardened: authentication, paper bot engine, live CLOB V2 path,
+  wallets (import/generate/deposit/withdraw/sync), portfolio, strategy/risk, markets trade flow, copy trading,
+  reward engine, design system (Poppins + Inter), realtime, admin shell, and deep E2E scripts.
+</p>
+<p>
+  Latest critical fix: <strong>/wallets page crash</strong> (“This page didn't load”) — resolved and
+  verified <strong>16/16</strong> Playwright checks.
+</p>
+
+<div class="summary-grid">
+  <div class="sum-card">
+    <div class="n all-n">12+</div>
+    <div class="l">Major workstreams delivered</div>
+  </div>
+  <div class="sum-card">
+    <div class="n ok-n">Working</div>
+    <div class="l">Core app, paper desk, wallets UI, rewards plumbing, E2E suite</div>
+  </div>
+  <div class="sum-card">
+    <div class="n pend-n">Pending</div>
+    <div class="l">Live funded CLOB trades, optional CI polish, copy-trading TS types</div>
+  </div>
+</div>
+
+<div class="ok-box">
+  <strong>Client headline:</strong> Learner can sign in, run Paper trading, manage wallets (live + paper),
+  view portfolio, use strategy/risk/copy/rewards UI, and open Live readiness. Live real-money order posting
+  still requires a funded deposit/funder wallet on Polygon pUSD (operational, not a missing page).
+</div>
+
+<!-- ===================== TOC ===================== -->
+<h2>Table of contents</h2>
+<ol class="toc">
+  <li>Executive summary</li>
+  <li>Complete work inventory (start → end, every stream)</li>
+  <li>What is WORKING (detailed)</li>
+  <li>What is PENDING (detailed)</li>
+  <li>E2E &amp; test evidence</li>
+  <li>Pages / routes map</li>
+  <li>Key technical architecture</li>
+  <li>Critical files list</li>
+  <li>How client / learner uses the product</li>
+  <li>Risks &amp; known limitations</li>
+  <li>Recommended next steps</li>
+  <li>Appendix — paste prompt for another AI / engineer</li>
+</ol>
+
+<!-- ===================== FULL INVENTORY ===================== -->
+<div class="page-break"></div>
+<h1>2. Complete work inventory (start → end)</h1>
+<p>Everything built or hardened during this project, in logical delivery order. Nothing omitted.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th style="width:4%">#</th>
+      <th style="width:22%">Workstream</th>
+      <th>What was done (full list)</th>
+      <th style="width:14%">Status</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td><strong>Auth &amp; profile</strong></td>
+      <td>
+        Sign in / sign up page; Supabase session; authenticated shell redirect; profile ensure;
+        header profile chip (name/avatar/email); learner bootstrap account; soft-fail profile if schema lag.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td><strong>App shell &amp; navigation</strong></td>
+      <td>
+        Sidebar groups (Cockpit / Autopilot / Account / System); mobile sheet menu; mode toggle Paper|Live;
+        wallet balance pill; kill switch cluster; deposit/withdrawal toasts; trading realtime hook; admin link when role present.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td><strong>Paper trading engine</strong></td>
+      <td>
+        Paper wallets seed; paper tick / simple maker; DN-style quoting; portfolio aggregation; open positions by market;
+        bot start/stop money-safe (cancel orders); bot activity feed; preflight card; sim fidelity / risk cards (short paper layout);
+        easy/realism modes as implemented in server tick.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td><strong>Live trading / CLOB V2</strong></td>
+      <td>
+        Live trading functions; <code>@polymarket/clob-client-v2</code> integration; live readiness card (blockers);
+        live autopilot hooks; live tick API; funder / EOA considerations; fee preflight issues fixed historically;
+        Live desk layout optimizations.
+      </td>
+      <td><span class="badge b-ok">Working</span><br/><span class="badge b-ext">Funded live posts</span></td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td><strong>Wallets (core)</strong></td>
+      <td>
+        Generate wallet; import private key; watch-only; delete; freeze/disable (admin); list via service_role
+        <code>listMyWallets</code>; normalize addresses; live pro cards + paper cards; live treasury strip;
+        Sync chain / resync; QR detail; private key reveal/export; on-chain deposit dialog; tokens dialog (LiFi swap path);
+        ledger deposit/withdraw for paper; on-chain withdraw for live.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td><strong>/wallets crash fix (latest)</strong></td>
+      <td>
+        Error boundary crash diagnosed; null-safe address helpers; always-on WagmiProvider (no nested QueryClient);
+        soft-fail transactions/activity/rewards/admin; listMyWallets column fallback; conditional tokens dialog mount;
+        soft getUser in deposit/withdraw notifications; Playwright E2E 16/16.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>7</td>
+      <td><strong>Portfolio &amp; money display</strong></td>
+      <td>
+        <code>fetchMyPortfolio</code> paper vs live; equity / cash / positions; usePortfolio hook with prefetch other mode;
+        portfolio summary components; wallet reconciliation; balance statement pieces; header Live/Paper pUSD.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>8</td>
+      <td><strong>Markets &amp; trade UI</strong></td>
+      <td>
+        Markets list; event by slug; market by id; ensureMarket path; buy/sell trade flows; orderbook live hooks;
+        market picker; diagnostics rows.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>9</td>
+      <td><strong>Strategy / bot rules</strong></td>
+      <td>
+        Strategy page; save strategy settings; engine defaults (engine not forced on); rules for paper/live autopilot;
+        API public strategy endpoint as applicable.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>10</td>
+      <td><strong>Risk controls</strong></td>
+      <td>
+        Risk page; short Live risk; paper risk &amp; limits / sim fidelity cards; emergency stop API; kill switch in header.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>11</td>
+      <td><strong>Copy trading</strong></td>
+      <td>
+        Copy-trading page UX (3-step); feed + queue; in-app copyTradeNow; public claim/complete queue APIs;
+        conditionId/asset fixes for copy path; server functions.
+      </td>
+      <td><span class="badge b-ok">Working</span><br/><span class="badge b-pend">TS type cleanup</span></td>
+    </tr>
+    <tr>
+      <td>12</td>
+      <td><strong>Reward engine</strong></td>
+      <td>
+        Reward math module; reward-engine page; paper_mode audit; log ticks; claim rewards paper + on-chain path;
+        rewards audit page; deep E2E scripts (rewards + withdraw).
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>13</td>
+      <td><strong>Deposits / withdrawals</strong></td>
+      <td>
+        Multi-chain deposit config (Polygon primary pUSD); deposit poller; withdraw on-chain; reconcile pending txs;
+        scan deposits; withdrawals page; notifications for deposit/withdraw status.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>14</td>
+      <td><strong>Realtime</strong></td>
+      <td>
+        useRealtimeInvalidate; enable-realtime SQL; repair publications scripts; trading realtime; toast on deposit/withdraw.
+      </td>
+      <td><span class="badge b-ok">Working</span><br/><span class="badge b-info">WebSocket may show degraded</span></td>
+    </tr>
+    <tr>
+      <td>15</td>
+      <td><strong>Design system / UX</strong></td>
+      <td>
+        Poppins (chrome) + Inter (numbers); root font load; page chrome; stat cards; paper dashboard strip-down;
+        By market alignment fixes; mobile-friendly header; pro live wallet cards; glass/dark terminal look.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>16</td>
+      <td><strong>Admin</strong></td>
+      <td>
+        Admin layout; users; activity; settings; has_role checks; checkAmAdmin; soft-fail for non-admins on wallets freeze UI.
+      </td>
+      <td><span class="badge b-ok">Working</span> (role-gated)</td>
+    </tr>
+    <tr>
+      <td>17</td>
+      <td><strong>Public / worker APIs</strong></td>
+      <td>
+        health, heartbeat, paper-tick, live-tick, poll-deposits, poll-withdrawals, reconcile-orders, sync-markets,
+        sync-rewards, copy-queue claim/complete, ingest-fill, strategy, stripe webhook stub path.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>18</td>
+      <td><strong>Schema / Supabase ops</strong></td>
+      <td>
+        Schema bundle SQL; safe schema; grants repair for wallets; realtime publication SQL; avatars bucket SQL;
+        live wallet columns; pUSD deposits ensures; check-all-schema.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>19</td>
+      <td><strong>Security / keys</strong></td>
+      <td>
+        Encrypted private keys (AES-GCM vault); service_role only on server; UI never returns secrets in listMyWallets;
+        reveal key is explicit user action; SIWE wallet-link path for browser wallet.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>20</td>
+      <td><strong>E2E automation suite</strong></td>
+      <td>
+        e2e-smoke, e2e-full-trading, e2e-live-deep, e2e-rewards-deep, e2e-reward-withdraw-deep,
+        e2e-start-stop-safe, e2e-wallets-page (Playwright). Bootstrap learner scripts.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+    <tr>
+      <td>21</td>
+      <td><strong>Diagnostics / system pages</strong></td>
+      <td>
+        Diagnostics, architecture, modules map, roadmap, analytics, engine live orderbook UI, rewards audit.
+      </td>
+      <td><span class="badge b-ok">Working</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- ===================== WORKING ===================== -->
+<div class="page-break"></div>
+<h1>3. What is WORKING (detailed — send this to client)</h1>
+
+<div class="ok-box"><strong>Status:</strong> These items are implemented and usable today on the learner environment.</div>
+
+<h3>3.1 Product surfaces</h3>
+<table>
+  <thead><tr><th>Area</th><th>Working capabilities</th><th>Evidence</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Login</td>
+      <td>Email/password; session persist; redirect to desk</td>
+      <td>Manual + E2E login</td>
+    </tr>
+    <tr>
+      <td>Bot Dashboard (Paper)</td>
+      <td>Portfolio, bot control, activity, positions by market, risk/sim cards, start/stop safe</td>
+      <td>App + paper E2E history</td>
+    </tr>
+    <tr>
+      <td>Bot Dashboard (Live)</td>
+      <td>Live readiness, live equity, blockers list, live layout</td>
+      <td>App UI</td>
+    </tr>
+    <tr>
+      <td>Live Engine page</td>
+      <td>Order book sides, market focus, engine controls</td>
+      <td>App UI</td>
+    </tr>
+    <tr>
+      <td>Markets / Event / Market</td>
+      <td>Browse, open event, ensure market, trade UI buy/sell path</td>
+      <td>App + trade path fixes</td>
+    </tr>
+    <tr>
+      <td>Bot Rules (Strategy)</td>
+      <td>View/save strategy settings; engine not forced on</td>
+      <td>App E2E path</td>
+    </tr>
+    <tr>
+      <td>Risk Controls</td>
+      <td>Risk views; kill switch</td>
+      <td>App UI</td>
+    </tr>
+    <tr>
+      <td>Copy Trading</td>
+      <td>3-step UX; queue; copy now with market ids</td>
+      <td>App + server fns</td>
+    </tr>
+    <tr>
+      <td>Reward Engine</td>
+      <td>Math, ticks, claim UI, paper+live plumbing</td>
+      <td>e2e-rewards / reward-withdraw deep (historically green)</td>
+    </tr>
+    <tr>
+      <td><strong>Wallets</strong></td>
+      <td>List live+paper; treasury; sync; add/import/watch; deposit/withdraw; tx; activity; detail/QR/key; tokens dialog</td>
+      <td><strong>Playwright 16/16</strong> (latest)</td>
+    </tr>
+    <tr>
+      <td>Withdrawals page</td>
+      <td>Withdraw history / management UI</td>
+      <td>App</td>
+    </tr>
+    <tr>
+      <td>Profile</td>
+      <td>Profile page + header chip</td>
+      <td>App</td>
+    </tr>
+    <tr>
+      <td>Analytics / Diagnostics / Architecture / Modules / Roadmap</td>
+      <td>System documentation &amp; analytics surfaces</td>
+      <td>App</td>
+    </tr>
+    <tr>
+      <td>Admin (if role)</td>
+      <td>Users, activity, settings</td>
+      <td>Role-gated</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>3.2 Infrastructure WORKING</h3>
+<ul>
+  <li>Dev server health JSON: database healthy, trading_engine running, queue_workers healthy, cache healthy (websocket may be degraded).</li>
+  <li>Supabase auth + service_role server functions (user-scoped).</li>
+  <li>Polygon balance fetch (pUSD / USDC / USDC.e / POL) for live wallets.</li>
+  <li>AES-GCM key vault for imported/generated signing keys.</li>
+  <li>Public cron-style endpoints for ticks, deposits, reconciles (secret-gated where designed).</li>
+</ul>
+
+<h3>3.3 Wallets page — confirmed WORKING (screenshot-level)</h3>
+<ul>
+  <li>No “This page didn't load” error boundary.</li>
+  <li>Live treasury (~$0.98 pUSD on learner live wallet in last run).</li>
+  <li>Live card “my wallet” IMPORTED with on-chain balances.</li>
+  <li>Three paper wallets with paper pUSD balances.</li>
+  <li>Dialogs: Add wallet, Tx, Activity, Detail, Deposit.</li>
+  <li>Zero page errors / zero render-critical console errors in last E2E.</li>
+</ul>
+
+<h3>3.4 Money model WORKING</h3>
+<table>
+  <thead><tr><th>Mode</th><th>Cash source</th><th>Trades</th></tr></thead>
+  <tbody>
+    <tr><td>Paper</td><td>DB ledger <code>balance_usdc</code></td><td>Simulated fills / paper tick</td></tr>
+    <tr><td>Live</td><td>On-chain pUSD (preferred) else ledger</td><td>CLOB V2 when wallet funded + ready</td></tr>
+  </tbody>
+</table>
+
+<!-- ===================== PENDING ===================== -->
+<div class="page-break"></div>
+<h1>4. What is PENDING (detailed — honest client list)</h1>
+
+<div class="pend-box"><strong>Status:</strong> Not “broken app” — these are remaining gaps, external dependencies, or polish items.</div>
+
+<table>
+  <thead>
+    <tr>
+      <th style="width:6%">#</th>
+      <th style="width:22%">Pending item</th>
+      <th>Description</th>
+      <th style="width:18%">Owner / dependency</th>
+      <th style="width:12%">Priority</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>P1</td>
+      <td><strong>Live CLOB funded trading</strong></td>
+      <td>
+        Live order posting needs funded funder / deposit wallet with <strong>pUSD on Polygon</strong>.
+        Code path exists; $0 CLOB balance is an operational funding issue, not a missing page.
+        Optional E2E flag <code>--place</code> for tiny real order.
+      </td>
+      <td>Client funds + wallet</td>
+      <td>High (if live $)</td>
+    </tr>
+    <tr>
+      <td>P2</td>
+      <td><strong>Live readiness blockers</strong></td>
+      <td>
+        Depending on environment: missing API keys, wrong funder, zero collateral, network — shown in Live readiness card.
+        Clear blockers in UI; resolve per wallet.
+      </td>
+      <td>Ops / learner config</td>
+      <td>High (live)</td>
+    </tr>
+    <tr>
+      <td>P3</td>
+      <td><strong>Copy-trading TypeScript cleanup</strong></td>
+      <td>
+        <code>tsc</code> still reports type errors around wallets select / <code>funder_address</code> typing in
+        <code>copy-trading.functions.ts</code>. Runtime path worked; types need schema align or cast cleanup.
+      </td>
+      <td>Engineering</td>
+      <td>Medium</td>
+    </tr>
+    <tr>
+      <td>P4</td>
+      <td><strong>WebSocket / realtime “degraded”</strong></td>
+      <td>
+        Health sometimes reports websocket degraded. App falls back to poll-based invalidation.
+        Improve realtime reliability if strict live latency required.
+      </td>
+      <td>Infra / Supabase</td>
+      <td>Medium</td>
+    </tr>
+    <tr>
+      <td>P5</td>
+      <td><strong>Production deploy hardening</strong></td>
+      <td>
+        Railway/Docker <code>NITRO_PRESET=node-server</code> path exists; full production checklist
+        (secrets, CORS, rate limits, monitoring, backups) should be confirmed per host.
+      </td>
+      <td>DevOps / client host</td>
+      <td>Medium</td>
+    </tr>
+    <tr>
+      <td>P6</td>
+      <td><strong>Email confirm for new signups</strong></td>
+      <td>
+        Supabase “confirm email” may block new self-signups until disabled or inbox confirmed.
+        Learner account is pre-confirmed for learning.
+      </td>
+      <td>Supabase settings</td>
+      <td>Low–Med</td>
+    </tr>
+    <tr>
+      <td>P7</td>
+      <td><strong>Schema grants drift</strong></td>
+      <td>
+        Historical issue: column grants (e.g. rewards_usdc) lagging. Mitigated by service_role listMyWallets + fallbacks.
+        Still re-run schema grant SQL if new columns added without GRANT.
+      </td>
+      <td>DB admin</td>
+      <td>Low (mitigated)</td>
+    </tr>
+    <tr>
+      <td>P8</td>
+      <td><strong>Ledger vs chain mismatch UX</strong></td>
+      <td>
+        Live card may show “Ledger differs from chain” (expected until reconcile). Optional: auto-write-back ledger after sync.
+      </td>
+      <td>Product decision</td>
+      <td>Low</td>
+    </tr>
+    <tr>
+      <td>P9</td>
+      <td><strong>CI pipeline green for full tsc</strong></td>
+      <td>
+        Project can run with remaining non-wallets TS errors. Optional: zero-error CI gate.
+      </td>
+      <td>Engineering</td>
+      <td>Low</td>
+    </tr>
+    <tr>
+      <td>P10</td>
+      <td><strong>Stripe / fiat</strong></td>
+      <td>
+        Webhook route exists; full Stripe product checkout not a core learning path unless client enables.
+      </td>
+      <td>Client business</td>
+      <td>Optional</td>
+    </tr>
+    <tr>
+      <td>P11</td>
+      <td><strong>Browser extension wallet linking</strong></td>
+      <td>
+        Connect + SIWE link path implemented; requires user MetaMask (or injected) on Polygon for swaps/sign.
+      </td>
+      <td>End user</td>
+      <td>As needed</td>
+    </tr>
+    <tr>
+      <td>P12</td>
+      <td><strong>Load / multi-user load test</strong></td>
+      <td>
+        Deep functional E2E exists; large concurrent user load test not formally signed off in this report.
+      </td>
+      <td>QA</td>
+      <td>Optional</td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- ===================== E2E ===================== -->
+<h1>5. E2E &amp; test evidence</h1>
+<table>
+  <thead><tr><th>Script</th><th>Purpose</th><th>Last known status</th></tr></thead>
+  <tbody>
+    <tr><td><code>scripts/e2e-wallets-page.mjs</code></td><td>Browser /wallets deep smoke</td><td><strong>16/16 PASS</strong> (latest)</td></tr>
+    <tr><td><code>scripts/e2e-rewards-deep.mjs</code></td><td>Rewards feed + math + learner</td><td>Historically green (23/23 class runs)</td></tr>
+    <tr><td><code>scripts/e2e-reward-withdraw-deep.mjs</code></td><td>Rewards + withdraw deep</td><td>Historically green (27/27 class runs)</td></tr>
+    <tr><td><code>scripts/e2e-live-deep.mjs</code></td><td>Live CLOB readiness / optional --place</td><td>Code path OK; place needs funds</td></tr>
+    <tr><td><code>scripts/e2e-start-stop-safe.mjs</code></td><td>Money-safe start/stop cancel</td><td>Implemented</td></tr>
+    <tr><td><code>scripts/1/e2e-smoke.mjs</code></td><td>Auth + basic smoke</td><td>Implemented</td></tr>
+    <tr><td><code>scripts/1/e2e-full-trading.mjs</code></td><td>Broader trading smoke</td><td>Implemented</td></tr>
+  </tbody>
+</table>
+<p>Artifacts: <code>scripts/out/wallets-page.png</code>, <code>scripts/out/wallets-e2e.json</code></p>
+
+<!-- ===================== ROUTES ===================== -->
+<div class="page-break"></div>
+<h1>6. Pages / routes map (client menu)</h1>
+<table>
+  <thead><tr><th>Route</th><th>Name</th><th>Status</th></tr></thead>
+  <tbody>
+    <tr><td><code>/</code></td><td>Bot Dashboard (Paper|Live)</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/engine</code></td><td>Live Engine</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/markets</code></td><td>Markets</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/event/:slug</code></td><td>Event detail</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/market/:id</code></td><td>Market detail / trade</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/strategy</code></td><td>Bot Rules</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/risk</code></td><td>Risk Controls</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/copy-trading</code></td><td>Copy Trading</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/reward-engine</code></td><td>Reward Engine</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/profile</code></td><td>Profile</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/wallets</code></td><td>Wallets (fixed crash)</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/withdrawals</code></td><td>Withdrawals</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/rewards</code></td><td>Rewards Audit</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/analytics</code></td><td>Analytics</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/diagnostics</code></td><td>Diagnostics</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/architecture</code></td><td>Architecture</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/modules</code></td><td>Module Map</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/roadmap</code></td><td>Roadmap</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/auth</code></td><td>Sign in / Sign up</td><td><span class="badge b-ok">Working</span></td></tr>
+    <tr><td><code>/admin/*</code></td><td>Admin console</td><td><span class="badge b-ok">Working</span> (admin role)</td></tr>
+  </tbody>
+</table>
+
+<!-- ===================== ARCH ===================== -->
+<h1>7. Key technical architecture (short)</h1>
+<ul>
+  <li><strong>UI:</strong> TanStack Router file routes; authenticated layout <code>ssr: false</code>.</li>
+  <li><strong>Data:</strong> React Query + server functions (<code>createServerFn</code>) + Supabase.</li>
+  <li><strong>Providers:</strong> QueryClient → Wagmi → app; TradingModeProvider in authenticated shell.</li>
+  <li><strong>Paper vs Live:</strong> single toggle; portfolio/query keys per mode.</li>
+  <li><strong>Live collateral:</strong> Polymarket CLOB V2 pUSD on Polygon.</li>
+  <li><strong>Security:</strong> secrets only via service role / vault; client selects never return encrypted keys in list.</li>
+</ul>
+
+<pre><code>Root
+└─ QueryClientProvider
+   └─ WalletProvider (Wagmi)
+      └─ /auth  OR  /_authenticated
+                      ├─ TradingModeProvider
+                      └─ AppShell → page routes</code></pre>
+
+<!-- ===================== FILES ===================== -->
+<h1>8. Critical files (engineering handoff)</h1>
+<table>
+  <thead><tr><th>Domain</th><th>Primary files</th></tr></thead>
+  <tbody>
+    <tr><td>Root / errors</td><td><code>src/routes/__root.tsx</code>, <code>src/lib/error-page.ts</code></td></tr>
+    <tr><td>Auth layout</td><td><code>src/routes/_authenticated/route.tsx</code>, <code>src/routes/auth.tsx</code></td></tr>
+    <tr><td>Shell</td><td><code>src/components/app-shell.tsx</code></td></tr>
+    <tr><td>Wallets UI</td><td><code>src/routes/_authenticated/wallets.tsx</code></td></tr>
+    <tr><td>Wallet server</td><td><code>src/lib/wallet.functions.ts</code>, <code>src/lib/portfolio.functions.ts</code></td></tr>
+    <tr><td>Wagmi</td><td><code>src/components/wallet-provider.tsx</code>, <code>src/lib/wagmi.ts</code></td></tr>
+    <tr><td>Paper engine</td><td><code>src/lib/paper-trading.functions.ts</code>, <code>paper-tick-simple.server.ts</code></td></tr>
+    <tr><td>Live engine</td><td><code>src/lib/live-trading.functions.ts</code>, <code>polymarket-live.server.ts</code></td></tr>
+    <tr><td>Copy</td><td><code>src/lib/copy-trading.functions.ts</code>, <code>copy-trading.tsx</code></td></tr>
+    <tr><td>Rewards</td><td><code>src/lib/reward-engine.ts</code>, <code>reward-engine.functions.ts</code></td></tr>
+    <tr><td>Chains / pUSD</td><td><code>src/lib/chains.ts</code>, <code>onchain.server.ts</code></td></tr>
+    <tr><td>Keys</td><td><code>src/lib/key-vault.server.ts</code></td></tr>
+  </tbody>
+</table>
+
+<!-- ===================== HOW TO USE ===================== -->
+<div class="page-break"></div>
+<h1>9. How the client / learner uses the product</h1>
+<ol>
+  <li>Start app: <code>npm run dev</code> → open <code>http://localhost:8080</code>.</li>
+  <li>Sign in with learner (or create account if email confirm is off).</li>
+  <li><strong>Paper mode:</strong> Dashboard → start bot → watch positions / PnL / activity. Wallets show paper balances.</li>
+  <li><strong>Live mode:</strong> Switch Live → open Live readiness → fund wallet with pUSD → Sync chain on /wallets → trade when ready.</li>
+  <li><strong>Wallets:</strong> Import/generate; deposit QR for Polygon pUSD; withdraw; claim rewards; export key carefully.</li>
+  <li><strong>Markets:</strong> Browse → event → buy/sell.</li>
+  <li><strong>Copy / Rewards / Strategy / Risk:</strong> use sidebar Autopilot group.</li>
+</ol>
+
+<div class="note">
+  <strong>Important for client demos:</strong> Hard-refresh after deploys (<code>Ctrl+Shift+R</code>).
+  For live money, only use funded wallets and understand on-chain risk. Paper mode is safe for training.
+</div>
+
+<!-- ===================== RISKS ===================== -->
+<h1>10. Risks &amp; known limitations</h1>
+<ul>
+  <li>Live trading is real-money risk once funded — education product, not financial advice.</li>
+  <li>Private keys shown once on generate / on reveal — user must store offline.</li>
+  <li>Public RPCs rate limits can slow Sync chain (fallbacks exist).</li>
+  <li>Supabase schema drift can break client-side selects; mitigated by server-side listMyWallets.</li>
+  <li>Dev hydration warnings (<code>data-tsd-source</code>) are tooling noise, not production blockers.</li>
+  <li>Websocket degraded does not stop app (poll fallback).</li>
+</ul>
+
+<!-- ===================== NEXT STEPS ===================== -->
+<h1>11. Recommended next steps (for client approval)</h1>
+<table>
+  <thead><tr><th>#</th><th>Action</th><th>Outcome</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>Accept /wallets fix + Paper desk as training baseline</td><td>Learners use full desk safely</td></tr>
+    <tr><td>2</td><td>If live trading required: fund pUSD + clear Live readiness blockers</td><td>Real CLOB posts</td></tr>
+    <tr><td>3</td><td>Clean copy-trading TS types / optional full <code>tsc</code> green</td><td>Cleaner CI</td></tr>
+    <tr><td>4</td><td>Confirm production host secrets + Nitro preset</td><td>Stable deploy</td></tr>
+    <tr><td>5</td><td>Optional: auto-reconcile ledger after on-chain sync</td><td>Less “mismatch” messaging</td></tr>
+    <tr><td>6</td><td>Optional: formal load test + uptime monitoring</td><td>Scale confidence</td></tr>
+  </tbody>
+</table>
+
+<!-- ===================== APPENDIX ===================== -->
+<h1>12. Appendix — short status board (one page cheat sheet)</h1>
+<table>
+  <thead><tr><th>Category</th><th>Working</th><th>Pending</th></tr></thead>
+  <tbody>
+    <tr><td>Auth / Shell / Nav</td><td>Yes</td><td>—</td></tr>
+    <tr><td>Paper bot &amp; portfolio</td><td>Yes</td><td>—</td></tr>
+    <tr><td>Live readiness UI</td><td>Yes</td><td>Funded CLOB posts (external)</td></tr>
+    <tr><td>Markets trade path</td><td>Yes</td><td>—</td></tr>
+    <tr><td>Strategy / Risk / Kill</td><td>Yes</td><td>—</td></tr>
+    <tr><td>Copy trading</td><td>Yes (runtime)</td><td>TS types cleanup</td></tr>
+    <tr><td>Reward engine</td><td>Yes</td><td>—</td></tr>
+    <tr><td>Wallets full UI</td><td>Yes (16/16 E2E)</td><td>Optional ledger auto-sync</td></tr>
+    <tr><td>Deposits / withdraws</td><td>Yes</td><td>—</td></tr>
+    <tr><td>Realtime</td><td>Yes (poll fallback)</td><td>Websocket hard-SLA</td></tr>
+    <tr><td>Admin</td><td>Yes (role)</td><td>—</td></tr>
+    <tr><td>Design (Poppins/Inter)</td><td>Yes</td><td>—</td></tr>
+    <tr><td>E2E scripts</td><td>Yes</td><td>CI wiring optional</td></tr>
+    <tr><td>Production host</td><td>Partial / env-dependent</td><td>Client deploy checklist</td></tr>
+  </tbody>
+</table>
+
+<p class="footer">
+  <strong>PolyBoot Full Delivery Report</strong> · Start-to-end inventory · Working vs Pending ·
+  Prepared for client communication · 10 July 2026 · Local project:
+  <code>poly ( Last work )</code> · Supabase <code>cvkhceslxlcmufpucmpg</code>
+  <br/>Companion technical memory PDF: <code>PolyBoot-Wallets-Memory-Handoff.pdf</code>
+</p>
+
+</body>
+</html>

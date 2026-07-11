@@ -1,0 +1,4 @@
+project_id = "jvhpjleocxojlxfngxjh"
+
+[functions.paper-tick]
+verify_jwt = false

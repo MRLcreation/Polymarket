@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>PolyBoot Client Delivery Verification</title>
+<style>
+  body { font-family: "Segoe UI", system-ui, sans-serif; font-size: 10.5pt; line-height: 1.45; color: #111; margin: 0; padding: 20px 24px; }
+  h1 { font-size: 18pt; margin: 0 0 8px; border-bottom: 2px solid #0f172a; padding-bottom: 8px; }
+  h2 { font-size: 12.5pt; margin: 18px 0 8px; color: #0f172a; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; }
+  .banner { background: #f0fdf4; border: 1px solid #86efac; border-radius: 8px; padding: 12px 14px; margin: 12px 0 16px; }
+  .pass { color: #166534; font-weight: 700; }
+  .fail { color: #b91c1c; font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; font-size: 9pt; margin: 8px 0 14px; }
+  th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; vertical-align: top; }
+  th { background: #f1f5f9; }
+  code { background: #f1f5f9; padding: 1px 4px; border-radius: 3px; font-size: 8.5pt; }
+  ul { margin: 6px 0; padding-left: 1.2em; }
+  .muted { color: #64748b; font-size: 9pt; margin-top: 20px; }
+</style>
+</head>
+<body>
+  <h1>PolyBoot — Full Application Verification</h1>
+  <div class="banner">
+    <div class="pass">READY FOR CLIENT DELIVERY — all automated checks passed</div>
+    <div style="margin-top:6px">
+      Automated checks: <strong>67/67</strong> ·
+      Pages: <strong>20/20</strong><br/>
+      Generated: 2026-07-10T01:39:52.461Z<br/>
+      App: http://localhost:8080 · Learner: learner@polyboot.test
+    </div>
+  </div>
+
+  <h2>1. Page matrix (Playwright)</h2>
+  <table>
+    <thead><tr><th>Page</th><th>Path</th><th>Status</th></tr></thead>
+    <tbody><tr><td>Bot Dashboard</td><td><code>/</code></td><td class="pass">PASS</td></tr>
+<tr><td>Live Engine</td><td><code>/engine</code></td><td class="pass">PASS</td></tr>
+<tr><td>Markets</td><td><code>/markets</code></td><td class="pass">PASS</td></tr>
+<tr><td>Bot Rules / Strategy</td><td><code>/strategy</code></td><td class="pass">PASS</td></tr>
+<tr><td>Risk Center</td><td><code>/risk</code></td><td class="pass">PASS</td></tr>
+<tr><td>Copy Trading</td><td><code>/copy-trading</code></td><td class="pass">PASS</td></tr>
+<tr><td>Reward Engine</td><td><code>/reward-engine</code></td><td class="pass">PASS</td></tr>
+<tr><td>Profile</td><td><code>/profile</code></td><td class="pass">PASS</td></tr>
+<tr><td>Wallets</td><td><code>/wallets</code></td><td class="pass">PASS</td></tr>
+<tr><td>Withdrawals</td><td><code>/withdrawals</code></td><td class="pass">PASS</td></tr>
+<tr><td>Rewards Audit</td><td><code>/rewards</code></td><td class="pass">PASS</td></tr>
+<tr><td>Analytics</td><td><code>/analytics</code></td><td class="pass">PASS</td></tr>
+<tr><td>Diagnostics</td><td><code>/diagnostics</code></td><td class="pass">PASS</td></tr>
+<tr><td>Architecture</td><td><code>/architecture</code></td><td class="pass">PASS</td></tr>
+<tr><td>Module Map</td><td><code>/modules</code></td><td class="pass">PASS</td></tr>
+<tr><td>Roadmap</td><td><code>/roadmap</code></td><td class="pass">PASS</td></tr>
+<tr><td>Admin Dashboard</td><td><code>/admin</code></td><td class="pass">PASS</td></tr>
+<tr><td>Admin Users</td><td><code>/admin/users</code></td><td class="pass">PASS</td></tr>
+<tr><td>Admin Activity</td><td><code>/admin/activity</code></td><td class="pass">PASS</td></tr>
+<tr><td>Admin Settings</td><td><code>/admin/settings</code></td><td class="pass">PASS</td></tr></tbody>
+  </table>
+
+  <h2>2. Auth &amp; Admin</h2>
+  <ul>
+    <li>Auth page loads (email + password)</li>
+    <li>Authenticated app routes load for learner session</li>
+    <li>Admin dashboard / users / activity / settings load (admin role granted for test)</li>
+    <li>Unauthenticated <code>/wallets</code> redirects to <code>/auth</code></li>
+  </ul>
+
+  <h2>3. Data plane</h2>
+  <ul>
+    <li>Wallets (paper + live key) present</li>
+    <li>wallet_transactions + positions readable</li>
+    <li>Encryption key configured</li>
+    <li>Public health API healthy</li>
+  </ul>
+
+  <h2>4. Prior deep domain E2Es (available scripts)</h2>
+  <ul>
+    <li>Wallets full system + transactions</li>
+    <li>Markets speed + cards + event trade UI</li>
+    <li>Withdrawals realtime + wallet wiring</li>
+    <li>Risk center + kill switch</li>
+    <li>Market trade paper buy/sell</li>
+  </ul>
+
+  <h2>5. Known non-blockers (ops)</h2>
+  <ul>
+    <li>Live CLOB posts require funded pUSD on Polygon (ops, not a missing page).</li>
+<li>WebSocket may show degraded; app uses poll fallbacks.</li>
+<li>Run fix-wallet-status-protect.sql in Supabase for ideal soft-delete via status column.</li>
+<li>Hard-refresh client browsers after deploy.</li>
+  </ul>
+
+  <h2>6. FAIL list</h2>
+  <p class="pass">None — all automated checks passed.</p>
+
+  <h2>7. Client handoff</h2>
+  <ol>
+    <li>Deliver folder: <code>poly ( Last work )</code></li>
+    <li>Do <strong>not</strong> ship live <code>.env</code> with service_role in public repos — use <code>.env.example</code></li>
+    <li><code>npm install</code> → <code>npm run dev</code> → <code>http://localhost:8080</code></li>
+    <li>Configure Supabase + <code>WALLET_ENCRYPTION_KEY</code> (backup offline)</li>
+    <li>Run schema SQL if new environment</li>
+  </ol>
+
+  <p class="muted">PolyBoot / Polymarket Liquidity Suite · Client delivery verification · Full source automated QA</p>
+</body>
+</html>

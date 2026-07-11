@@ -1,0 +1,10 @@
+node_modules
+.output
+.git
+.lovable
+scratch
+scratchpad
+tests
+playwright-report
+test-results
+*.md

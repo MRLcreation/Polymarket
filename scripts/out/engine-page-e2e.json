@@ -1,0 +1,269 @@
+{
+  "generatedAt": "2026-07-10T22:46:05.116Z",
+  "verdict": "ENGINE PAGE: HAS FAILURES",
+  "summary": {
+    "pass": 40,
+    "fail": 1,
+    "warn": 2
+  },
+  "results": [
+    {
+      "name": "App health",
+      "pass": true,
+      "detail": "db=healthy",
+      "warn": false
+    },
+    {
+      "name": "Login",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Paper wallets",
+      "pass": true,
+      "detail": "3",
+      "warn": false
+    },
+    {
+      "name": "Live wallets",
+      "pass": true,
+      "detail": "1",
+      "warn": false
+    },
+    {
+      "name": "Live key",
+      "pass": true,
+      "detail": "1 keyed",
+      "warn": false
+    },
+    {
+      "name": "Active markets with YES+NO tokens",
+      "pass": true,
+      "detail": "5",
+      "warn": false
+    },
+    {
+      "name": "Sample market tokens",
+      "pass": true,
+      "detail": "Dota 2: 1win vs OG (BO2) - Esports World",
+      "warn": false
+    },
+    {
+      "name": "Link to /wallets exists",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "No next.js-style href /app/wallets",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Paper path never uses placeLive when isPaper",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Live rejects paper wallet",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Token id required before place",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Price bounds 0–1",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Cancel scoped to wallet / mode wallets",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Header mode drives paper_mode filter",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Does not SELECT encrypted_private_key in browser",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Orders filter by paper flag",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Engine page loads",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Paper mode on engine",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Manual / Ticket tab",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Watching / DN tab clickable",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Button ~ /Place|Submit|Send/i",
+      "pass": true,
+      "detail": "text in page",
+      "warn": false
+    },
+    {
+      "name": "Button ~ /Cancel all|Cancel orders/i",
+      "pass": false,
+      "detail": "text in page",
+      "warn": false
+    },
+    {
+      "name": "Button ~ /Kill|Emergency|Stop/i",
+      "pass": true,
+      "detail": "role=button",
+      "warn": false
+    },
+    {
+      "name": "YES outcome click",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "NO outcome click",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "BUY side click",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "SELL side click",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Order book / mid surface",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Size field fill",
+      "pass": true,
+      "detail": "5",
+      "warn": false
+    },
+    {
+      "name": "Paper place → order row",
+      "pass": true,
+      "detail": "Filled id=561c0bde",
+      "warn": false
+    },
+    {
+      "name": "Cancel all",
+      "pass": true,
+      "detail": "not found",
+      "warn": true
+    },
+    {
+      "name": "Link /wallets works",
+      "pass": true,
+      "detail": "http://localhost:8080/wallets",
+      "warn": false
+    },
+    {
+      "name": "Screenshot paper engine",
+      "pass": true,
+      "detail": "engine-paper-e2e.png",
+      "warn": false
+    },
+    {
+      "name": "Engine Live mode UI",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Live wallet surface",
+      "pass": true,
+      "detail": "wallet or empty-state",
+      "warn": false
+    },
+    {
+      "name": "Live empty-state link href",
+      "pass": true,
+      "detail": "/wallets",
+      "warn": false
+    },
+    {
+      "name": "Live place",
+      "pass": true,
+      "detail": "disabled — expected if no live wallet selected or canSubmit false",
+      "warn": true
+    },
+    {
+      "name": "Kill / emergency on engine",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Screenshot live engine",
+      "pass": true,
+      "detail": "engine-live-e2e.png",
+      "warn": false
+    },
+    {
+      "name": "No fatal page errors",
+      "pass": true,
+      "detail": "clean",
+      "warn": false
+    },
+    {
+      "name": "User orders select",
+      "pass": true,
+      "detail": "30 rows",
+      "warn": false
+    },
+    {
+      "name": "No foreign wallet orders via user JWT",
+      "pass": true,
+      "detail": "scoped",
+      "warn": false
+    }
+  ]
+}

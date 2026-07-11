@@ -1,0 +1,127 @@
+{
+  "at": "2026-07-10T10:00:24.881Z",
+  "passed": 18,
+  "failed": 0,
+  "results": [
+    {
+      "name": "App up",
+      "pass": true,
+      "detail": "ok"
+    },
+    {
+      "name": "Sign-in",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Paper wallet",
+      "pass": true,
+      "detail": "Prime Maker $7811.90"
+    },
+    {
+      "name": "Market for ticket",
+      "pass": true,
+      "detail": "Will the announcers say \"Box\" 7+ times during th"
+    },
+    {
+      "name": "Best ask",
+      "pass": true,
+      "detail": "$0.42"
+    },
+    {
+      "name": "Cash enough",
+      "pass": true,
+      "detail": "need $2.82 have $7811.90"
+    },
+    {
+      "name": "Ticket A created",
+      "pass": true,
+      "detail": "f74038aa"
+    },
+    {
+      "name": "Ticket A book reachable",
+      "pass": true,
+      "detail": "ok"
+    },
+    {
+      "name": "Ticket A Filled or Partial",
+      "pass": true,
+      "detail": "status=Filled filled=6"
+    },
+    {
+      "name": "Cash debited after aggressive BUY",
+      "pass": true,
+      "detail": "$7811.90 → $7809.20"
+    },
+    {
+      "name": "Engine list has Ticket A",
+      "pass": true,
+      "detail": "n=50"
+    },
+    {
+      "name": "Dashboard list has Ticket A",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "User RLS sees Ticket A",
+      "pass": true,
+      "detail": "Filled"
+    },
+    {
+      "name": "Position after BUY",
+      "pass": true,
+      "detail": "qty=6"
+    },
+    {
+      "name": "Ticket B created",
+      "pass": true,
+      "detail": "afb5f40e"
+    },
+    {
+      "name": "Ticket B is Open (resting) OR filled if book crossed",
+      "pass": true,
+      "detail": "status=Open price=$0.27 ask=$0.42"
+    },
+    {
+      "name": "Ticket B visible in Engine query (resting or history)",
+      "pass": true,
+      "detail": "in Resting"
+    },
+    {
+      "name": "Trades table has recent activity if A filled",
+      "pass": true,
+      "detail": "trades=10"
+    }
+  ],
+  "buyA": {
+    "order": {
+      "id": "f74038aa-a65e-4ca2-b3e3-0dbc7e1bb59c",
+      "status": "Filled",
+      "filled": 6,
+      "size": 6,
+      "paper": true,
+      "side": "BUY",
+      "price": 0.47,
+      "created_at": "2026-07-10T10:00:22.059272+00:00"
+    },
+    "bookOk": true,
+    "filled": 6,
+    "finalStatus": "Filled"
+  },
+  "buyB": {
+    "order": {
+      "id": "afb5f40e-b93b-466c-893f-9b7918b93ccb",
+      "status": "Open",
+      "filled": 0,
+      "size": 5,
+      "paper": true,
+      "side": "BUY",
+      "price": 0.27,
+      "created_at": "2026-07-10T10:00:23.899666+00:00"
+    },
+    "bookOk": true,
+    "filled": 0,
+    "finalStatus": "Open"
+  }
+}

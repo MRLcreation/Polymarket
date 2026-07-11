@@ -1,0 +1,119 @@
+{
+  "at": "2026-07-11T06:39:31.983Z",
+  "app": "http://localhost:8080",
+  "pass": 21,
+  "fail": 0,
+  "results": [
+    {
+      "name": "SUPABASE_URL",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "SERVICE_ROLE",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "CRON_SECRET",
+      "pass": true,
+      "detail": "len=64"
+    },
+    {
+      "name": "App health",
+      "pass": true,
+      "detail": "status=ok"
+    },
+    {
+      "name": "Learner exists",
+      "pass": true,
+      "detail": "67eb99b8"
+    },
+    {
+      "name": "user_id",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Paper wallets",
+      "pass": true,
+      "detail": "n=3"
+    },
+    {
+      "name": "Live key wallets (optional)",
+      "pass": true,
+      "detail": "n=1"
+    },
+    {
+      "name": "engine_running=true without browser",
+      "pass": true,
+      "detail": "running=4 paper=3 live=1"
+    },
+    {
+      "name": "Baseline orders counted",
+      "pass": true,
+      "detail": "orders=3694 trades=248"
+    },
+    {
+      "name": "paper-tick #1 (cron, no browser)",
+      "pass": true,
+      "detail": "HTTP 200 {\"ok\":true,\"ticked\":11,\"fills\":0,\"placed\":176,\"entries\":88,\"exits\":0}"
+    },
+    {
+      "name": "paper-tick #2 still works offline",
+      "pass": true,
+      "detail": "HTTP 200 {\"ok\":true,\"ticked\":11,\"fills\":0,\"placed\":176,\"entries\":88,\"exits\":0}"
+    },
+    {
+      "name": "live-tick (cron, no browser)",
+      "pass": true,
+      "detail": "HTTP 200 {\"ok\":true,\"placed\":0,\"cancelled\":0,\"halted\":0,\"errors\":[\"Live Demo Wallet: CLOB reports $0 pUSD on funder 0x0D498298… (sigType=0). Fund this address with pUSD on Polygon / Polymar"
+    },
+    {
+      "name": "paper-tick rejects missing secret",
+      "pass": true,
+      "detail": "HTTP 401"
+    },
+    {
+      "name": "paper-tick still healthy after offline wait",
+      "pass": true,
+      "detail": "HTTP 200 ticked=11 fills=0"
+    },
+    {
+      "name": "Backend produced paper activity offline",
+      "pass": true,
+      "detail": "newOrders=50 newTrades=0 tickFills/placed~=352 rewards=0"
+    },
+    {
+      "name": "Engines still ON after offline (no browser needed to keep flag)",
+      "pass": true,
+      "detail": "running=3"
+    },
+    {
+      "name": "After partial stop, cron still safe",
+      "pass": true,
+      "detail": "{\"ok\":true,\"ticked\":11,\"fills\":0,\"placed\":174,\"entries\":87,\"exits\":0}"
+    },
+    {
+      "name": "UI login session",
+      "pass": true,
+      "detail": "token ok"
+    },
+    {
+      "name": "Dashboard shows Always-on backend card",
+      "pass": true,
+      "detail": "visible"
+    },
+    {
+      "name": "Screenshot saved",
+      "pass": true,
+      "detail": "C:\\Users\\mrlcr\\Downloads\\poly ( Last work )\\scripts\\out\\always-on-offline-dashboard.png"
+    }
+  ],
+  "proof": {
+    "browserRequiredForTrading": false,
+    "backendCronPaperTick": true,
+    "backendCronLiveTick": true,
+    "enginesPersistWithoutBrowser": true
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "ok": true,
+  "test": "paper-delta-neutral-72h",
+  "email": "learner@polyboot.test",
+  "userId": "67eb99b8-bdc3-4ce8-8607-638e1b83d8fb",
+  "startedAt": "2026-07-10T09:47:18.195Z",
+  "endsAt": "2026-07-13T09:47:18.195Z",
+  "durationHours": 72,
+  "notes": [
+    "Campaign length = 72 hours (engine stays ON).",
+    "Strategy mode = delta_neutral on all paper wallets.",
+    "entry_fill_secs=30, close_after_secs=60 (cycle capital during the run).",
+    "Keep worker-loop or dashboard paper autopilot running for ticks.",
+    "Monitor: node scripts/paper-dn-72h-status.mjs"
+  ],
+  "wallets": [
+    {
+      "id": "59718852-bb00-45d8-81e6-ff97a56465ff",
+      "label": "Edge Liquidity",
+      "cash": 7745.1576,
+      "mode": "delta_neutral",
+      "engine_running": true
+    },
+    {
+      "id": "ab4fb15a-e896-4ec4-90d6-ba8e78ed2b54",
+      "label": "Directional Alpha",
+      "cash": 7396.6359,
+      "mode": "delta_neutral",
+      "engine_running": true
+    },
+    {
+      "id": "faca3414-9307-4535-a619-91dcdf4a13be",
+      "label": "Prime Maker",
+      "cash": 7606.1701,
+      "mode": "delta_neutral",
+      "engine_running": true
+    }
+  ],
+  "cashTotal": 22747.9636,
+  "baseline": {
+    "openOrders": 1,
+    "openPositions": 51
+  },
+  "settings": [
+    {
+      "wallet_id": "59718852-bb00-45d8-81e6-ff97a56465ff",
+      "mode": "delta_neutral",
+      "engine_running": true,
+      "entry_fill_secs": 30,
+      "close_after_secs": 60
+    },
+    {
+      "wallet_id": "ab4fb15a-e896-4ec4-90d6-ba8e78ed2b54",
+      "mode": "delta_neutral",
+      "engine_running": true,
+      "entry_fill_secs": 30,
+      "close_after_secs": 60
+    },
+    {
+      "wallet_id": "faca3414-9307-4535-a619-91dcdf4a13be",
+      "mode": "delta_neutral",
+      "engine_running": true,
+      "entry_fill_secs": 30,
+      "close_after_secs": 60
+    }
+  ],
+  "firstPaperTick": {
+    "http": 200,
+    "body": {
+      "ok": true,
+      "ticked": 6,
+      "fills": 30,
+      "placed": 96,
+      "entries": 45,
+      "exits": 6
+    }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "ok": true,
+  "results": [
+    {
+      "n": "Sign-in",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "markets uses useTradingMode",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "markets uses getMyTradingWallet",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "markets wallet query uses mode",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "EventCard Live/Paper labels",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "market detail placeLive when live",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "market detail blocks wrong mode wallet",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "market detail shows wallet strip",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "event trade uses header isPaper",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "event mode wallets filter",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "Markets no crash",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "Shows Live · header",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "Shows live free cash or wallet",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "Shows Live Yes / Live trade",
+      "p": true,
+      "d": ""
+    },
+    {
+      "n": "Event from markets Live mode",
+      "p": true,
+      "d": ""
+    }
+  ]
+}

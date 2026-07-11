@@ -1,0 +1,181 @@
+{
+  "pass": 35,
+  "fail": 0,
+  "results": [
+    {
+      "name": "App health",
+      "pass": true,
+      "detail": "healthy"
+    },
+    {
+      "name": "Learner ready",
+      "pass": true,
+      "detail": "67eb99b8"
+    },
+    {
+      "name": "Login",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Load wallets",
+      "pass": true,
+      "detail": "4 wallets"
+    },
+    {
+      "name": "Paper wallet for withdraw",
+      "pass": true,
+      "detail": "Edge Liquidity $8497.31"
+    },
+    {
+      "name": "Wallet map by id",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Insert withdraw tx",
+      "pass": true,
+      "detail": "c68319f2"
+    },
+    {
+      "name": "Insert pending withdraw",
+      "pass": true,
+      "detail": "c04d0fa6"
+    },
+    {
+      "name": "Activity withdraw.confirmed",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Withdraw list query",
+      "pass": true,
+      "detail": "9 rows"
+    },
+    {
+      "name": "Has confirmed withdraw",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Has pending withdraw",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Rows well-formed",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Client RLS read withdraws",
+      "pass": true,
+      "detail": "9 via client"
+    },
+    {
+      "name": "Wallet labels resolvable",
+      "pass": true,
+      "detail": "9/9"
+    },
+    {
+      "name": "listMyWithdrawals soft-fail",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "listMyWithdrawals service_role",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI uses listMyWallets",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI realtime invalidate",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI reconcile pending",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI poll fallback",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "StatusBadge safe normalize",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "getTxDetails exists",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "withdrawOnchain exists",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "withdrawFunds paper",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "useWithdrawalNotifications invalidates",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "No crash",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "On /withdrawals",
+      "pass": true,
+      "detail": "http://localhost:8080/withdrawals"
+    },
+    {
+      "name": "Stats strip",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Transactions panel",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Shows withdraw data or empty",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Detail drawer opens",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Refresh control works",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "No render pageerror",
+      "pass": true,
+      "detail": "none"
+    },
+    {
+      "name": "Cleanup pending e2e tx",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}

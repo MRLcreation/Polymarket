@@ -1,0 +1,154 @@
+{
+  "pass": 29,
+  "fail": 0,
+  "results": [
+    {
+      "name": "App health",
+      "pass": true,
+      "detail": "healthy"
+    },
+    {
+      "name": "Learner ready",
+      "pass": true,
+      "detail": "67eb99b8"
+    },
+    {
+      "name": "Sign-in",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Gamma liquid market",
+      "pass": true,
+      "detail": "Will Josh Hawley announce a presidential run befor"
+    },
+    {
+      "name": "ensureMarket (DB upsert)",
+      "pass": true,
+      "detail": "e216e894"
+    },
+    {
+      "name": "Paper wallet",
+      "pass": true,
+      "detail": "Prime Maker $7809.20"
+    },
+    {
+      "name": "CLOB book loaded",
+      "pass": true,
+      "detail": "bids=35 asks=46 bestBid=0.13 bestAsk=0.134"
+    },
+    {
+      "name": "BUY would fill against book",
+      "pass": true,
+      "detail": "filledSize=10 slices=2"
+    },
+    {
+      "name": "Insert paper BUY order",
+      "pass": true,
+      "detail": "035ca758"
+    },
+    {
+      "name": "fill_trade_and_settle BUY",
+      "pass": true,
+      "detail": "Filled filled=10"
+    },
+    {
+      "name": "Cash decreased on BUY",
+      "pass": true,
+      "detail": "before=7809.20 after=7807.86"
+    },
+    {
+      "name": "Open position after BUY",
+      "pass": true,
+      "detail": "qty=10.0000 rows=1"
+    },
+    {
+      "name": "SELL would fill against book",
+      "pass": true,
+      "detail": "filledSize=10"
+    },
+    {
+      "name": "Insert paper SELL order",
+      "pass": true,
+      "detail": "619ed49d"
+    },
+    {
+      "name": "fill_trade_and_settle SELL",
+      "pass": true,
+      "detail": "Filled filled=10"
+    },
+    {
+      "name": "Cash increased on SELL",
+      "pass": true,
+      "detail": "before=7807.86 after=7809.16"
+    },
+    {
+      "name": "Position reduced after SELL",
+      "pass": true,
+      "detail": "openQty=0.0000 was=10.0000"
+    },
+    {
+      "name": "Live wallet with key",
+      "pass": true,
+      "detail": "my wallet $1.80"
+    },
+    {
+      "name": "Live address 0x",
+      "pass": true,
+      "detail": "0xc1216fD7C9"
+    },
+    {
+      "name": "Live cash for small trade",
+      "pass": true,
+      "detail": "$1.80 — can attempt tiny live BUY"
+    },
+    {
+      "name": "Live CLOB post",
+      "pass": true,
+      "detail": "skipped (set LIVE_PLACE=1 + fund wallet to force)"
+    },
+    {
+      "name": "placeTrade export",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "placePaperMarketOrder export",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "getMyTradingWallet mode",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Event page paper path",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Event page live path",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Market page paper path",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Market page BUY/SELL UI",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Engine manual paper+live",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "marketId": "e216e894-8741-46ce-8a14-b297ce54e9af",
+  "buyOrderId": "035ca758-5712-4338-bde4-e3ac74543596",
+  "buyShares": 10
+}

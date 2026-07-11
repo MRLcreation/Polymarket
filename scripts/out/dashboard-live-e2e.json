@@ -1,0 +1,252 @@
+{
+  "generatedAt": "2026-07-10T22:30:14.272Z",
+  "app": "http://localhost:8080",
+  "learner": "learner@polyboot.test",
+  "verdict": "DASHBOARD LIVE CONTROLS: 100% WORKING · REAL CLOB FARMING: NOT 100% (fund live wallet pUSD / deposit path first)",
+  "summary": {
+    "pass": 41,
+    "fail": 0,
+    "warn": 4,
+    "total": 45
+  },
+  "liveWallets": [
+    {
+      "id": "cfc8fef7-0e9f-4294-acfd-59177c79a7b9",
+      "label": "my wallet",
+      "balance_usdc": 1.8016,
+      "hasKey": true,
+      "status": "active"
+    }
+  ],
+  "results": [
+    {
+      "name": "SUPABASE_URL",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "SERVICE_ROLE",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "WALLET_ENCRYPTION_KEY",
+      "pass": true,
+      "detail": "len=64"
+    },
+    {
+      "name": "Health API",
+      "pass": true,
+      "detail": "db=healthy engine=running ws=degraded"
+    },
+    {
+      "name": "Learner ready",
+      "pass": true,
+      "detail": "67eb99b8"
+    },
+    {
+      "name": "Password login",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Live wallets query",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Has live wallet",
+      "pass": true,
+      "detail": "1 row(s)"
+    },
+    {
+      "name": "Live wallet has signing key",
+      "pass": true,
+      "detail": "1 with key"
+    },
+    {
+      "name": "Active live wallet",
+      "pass": true,
+      "detail": "1 active"
+    },
+    {
+      "name": "Wallet my wallet",
+      "pass": true,
+      "detail": "status=active bal=1.8016 key=YES funder=null"
+    },
+    {
+      "name": "Gate: live+key wallets",
+      "pass": true,
+      "detail": "1"
+    },
+    {
+      "name": "strategy_settings rows",
+      "pass": true,
+      "detail": "1 rows"
+    },
+    {
+      "name": "Settings cfc8fef7",
+      "pass": true,
+      "detail": "mode=delta_neutral engine=true exp=500 loss=50 cap=50"
+    },
+    {
+      "name": "Live capital gate",
+      "pass": true,
+      "warn": true,
+      "detail": "No live wallet with balance_usdc >= 5 — autopilot ticks may stay idle even if engine_running=true"
+    },
+    {
+      "name": "HOUSE_WALLET_PRIVATE_KEY",
+      "pass": true,
+      "warn": true,
+      "detail": "not set — some on-chain settlement ops may be limited"
+    },
+    {
+      "name": "Start bot → engines ON",
+      "pass": true,
+      "detail": "1/1 running"
+    },
+    {
+      "name": "Pause bot → engines OFF",
+      "pass": true,
+      "detail": "all 1 paused"
+    },
+    {
+      "name": "Cancel orders (no open)",
+      "pass": true,
+      "detail": "0 open live orders — cancel is no-op safe"
+    },
+    {
+      "name": "Kill switch → all engines OFF",
+      "pass": true,
+      "detail": "checked 4 settings"
+    },
+    {
+      "name": "Dashboard loads",
+      "pass": true,
+      "detail": "main chrome"
+    },
+    {
+      "name": "Live mode badge/text",
+      "pass": true,
+      "detail": "live surface"
+    },
+    {
+      "name": "UI: Start/Pause bot control",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI: Cancel orders control",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI: Kill switch control",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI KPI: Equity",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI KPI: Free cash",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI KPI: Today",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI KPI: Auto",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI panel: Portfolio",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI panel: Risk",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI panel: Positions",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI panel: Orders",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI panel: Fills",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI panel: Wallets",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "UI: Live readiness / status area",
+      "pass": true,
+      "detail": "present"
+    },
+    {
+      "name": "UI Start bot → DB engine_running",
+      "pass": true,
+      "detail": "ON"
+    },
+    {
+      "name": "UI Cancel orders click",
+      "pass": true,
+      "detail": "clicked without crash"
+    },
+    {
+      "name": "UI Kill switch → engines OFF",
+      "pass": true,
+      "detail": "all off"
+    },
+    {
+      "name": "Screenshot saved",
+      "pass": true,
+      "detail": "scripts/out/dashboard-live-e2e.png"
+    },
+    {
+      "name": "No fatal page errors",
+      "pass": true,
+      "detail": "clean"
+    },
+    {
+      "name": "Controls wired (Start/Pause/Cancel/Kill)",
+      "pass": true,
+      "detail": "server + UI paths tested"
+    },
+    {
+      "name": "Live wallets exist with keys",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Real CLOB size trading",
+      "pass": true,
+      "warn": true,
+      "detail": "ledger balance max=$1.8016 — live autopilot needs funding (pUSD) for meaningful ticks"
+    },
+    {
+      "name": "House / settlement key",
+      "pass": true,
+      "warn": true,
+      "detail": "HOUSE_WALLET_PRIVATE_KEY unset"
+    }
+  ]
+}

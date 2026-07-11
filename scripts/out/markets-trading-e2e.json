@@ -1,0 +1,289 @@
+{
+  "generatedAt": "2026-07-10T22:56:34.594Z",
+  "verdict": "MARKETS: REAL PRICES + WALLET CONNECT + PAPER TRADE OK · LIVE CLOB SIZE NOT 100% (fund live wallet pUSD)",
+  "summary": {
+    "pass": 43,
+    "fail": 0,
+    "warn": 2
+  },
+  "sampleSlug": "world-cup-winner",
+  "liveWallets": [
+    {
+      "label": "my wallet",
+      "bal": 0.9813,
+      "key": true
+    }
+  ],
+  "results": [
+    {
+      "name": "Health",
+      "pass": true,
+      "detail": "db=healthy rt=healthy",
+      "warn": false
+    },
+    {
+      "name": "Login",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Paper wallets for trade",
+      "pass": true,
+      "detail": "3 · bal max $8229.02",
+      "warn": false
+    },
+    {
+      "name": "Live wallets",
+      "pass": true,
+      "detail": "1",
+      "warn": false
+    },
+    {
+      "name": "Live can_trade (has key)",
+      "pass": true,
+      "detail": "my wallet",
+      "warn": false
+    },
+    {
+      "name": "Live balance for CLOB BUY",
+      "pass": true,
+      "detail": "max $0.9813 — real live buy may fail insufficient funds",
+      "warn": true
+    },
+    {
+      "name": "Markets uses getMyTradingWallet",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Markets realtime invalidate wallets",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Markets links to /event/$slug",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Markets Link /wallets",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Event placeTrade + placePaperMarketOrder",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Event listMyTradingWallets",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Event realtime wallets + orders",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Event mode filters paper_mode",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Market detail placeTrade + paper",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "placeTrade rejects paper wallet / requires key",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "placeTrade posts CLOB",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "DB markets with tokens",
+      "pass": true,
+      "detail": "3",
+      "warn": false
+    },
+    {
+      "name": "Markets page loads",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Paper mode label",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Wallet connected strip",
+      "pass": true,
+      "detail": "$30,612.31",
+      "warn": false
+    },
+    {
+      "name": "Real market cards / events",
+      "pass": true,
+      "detail": "event links=36",
+      "warn": false
+    },
+    {
+      "name": "Search input works",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Event card link",
+      "pass": true,
+      "detail": "/event/world-cup-winner",
+      "warn": false
+    },
+    {
+      "name": "Event page opened",
+      "pass": true,
+      "detail": "http://localhost:8080/event/world-cup-winner",
+      "warn": false
+    },
+    {
+      "name": "Event has trade UI",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Event wallet connection",
+      "pass": true,
+      "detail": "mode wallet on event desk",
+      "warn": false
+    },
+    {
+      "name": "Amount heuristic",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Paper trade from event → order",
+      "pass": true,
+      "detail": "Filled BUY paper=true",
+      "warn": false
+    },
+    {
+      "name": "Screenshot event paper",
+      "pass": true,
+      "detail": "markets-event-paper-e2e.png",
+      "warn": false
+    },
+    {
+      "name": "Back to markets link",
+      "pass": true,
+      "detail": "http://localhost:8080/markets",
+      "warn": false
+    },
+    {
+      "name": "Markets Live mode",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Live wallet strip",
+      "pass": true,
+      "detail": "wallet connected to markets in Live",
+      "warn": false
+    },
+    {
+      "name": "Live key wallet available for trade",
+      "pass": true,
+      "detail": "can_trade path",
+      "warn": false
+    },
+    {
+      "name": "Event Live trade desk",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Live wallet on event",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Live trade click no crash",
+      "pass": true,
+      "detail": "no new order (likely funds/CLOB gate)",
+      "warn": false
+    },
+    {
+      "name": "Live CLOB fill",
+      "pass": true,
+      "detail": "no live order row — fund pUSD or CLOB may reject",
+      "warn": true
+    },
+    {
+      "name": "Screenshot event live",
+      "pass": true,
+      "detail": "markets-event-live-e2e.png",
+      "warn": false
+    },
+    {
+      "name": "Markets → /wallets link",
+      "pass": true,
+      "detail": "http://localhost:8080/wallets",
+      "warn": false
+    },
+    {
+      "name": "No fatal page errors",
+      "pass": true,
+      "detail": "clean",
+      "warn": false
+    },
+    {
+      "name": "Markets wallet poll 12s + realtime invalidate",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Events refetch ~30–45s (live prices)",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Event orders realtime",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    },
+    {
+      "name": "Event event feed refetch",
+      "pass": true,
+      "detail": "",
+      "warn": false
+    }
+  ]
+}

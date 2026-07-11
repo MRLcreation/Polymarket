@@ -1,0 +1,1 @@
+REVOKE EXECUTE ON FUNCTION public.ensure_my_paper_wallets() FROM PUBLIC, anon, authenticated;

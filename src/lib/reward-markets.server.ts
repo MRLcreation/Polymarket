@@ -1,0 +1,194 @@
+// Reward-market ingestion — pulls the CLOB `sampling-markets` feed (the set of
+// markets currently paying liquidity rewards) and upserts them into
+// public.markets with their daily reward rate + eligibility flag. This is the
+// data the delta-neutral paper engine selects on: quote the highest
+// `rewards_daily_rate` markets (the same `rate_per_day` the Polymarket rewards
+// page sorts by) instead of the highest-volume ones.
+//
+// Gamma's /markets feed (used by syncTopMarketsFromGamma) does NOT expose the
+// daily reward rate — only rewardsMinSize/rewardsMaxSpread — so this CLOB feed
+// is the authoritative source for reward targeting.
+
+const SAMPLING_MARKETS_URL = "https://clob.polymarket.com/sampling-markets";
+// The feed pages 1000 markets each and is NOT sorted by rate, so the top payers
+// are spread across all pages — we must scan the whole set (~9k markets, ~10
+// pages) to rank correctly. MAX_PAGES caps that; pagination also self-terminates.
+const MAX_PAGES = 12;
+// The engine only ever quotes the highest-rate markets (top 25 by rate_per_day),
+// so we persist just the top payers rather than upserting all ~9k rows every sync.
+const TOP_N = 300;
+const FETCH_TIMEOUT_MS = 6000;
+
+// Debounced like syncTopMarketsFromGamma: at most one real fetch / 5 min, so the
+// paper tick can call it every cycle cheaply.
+const REWARD_SYNC_INTERVAL_MS = 5 * 60_000;
+let lastRewardSyncAt = 0;
+
+type ClobToken = { token_id?: string; outcome?: string; price?: number | string };
+type ClobRewardRate = { asset_address?: string; rewards_daily_rate?: number | string };
+type ClobMarket = {
+  condition_id?: string;
+  question?: string;
+  market_slug?: string;
+  neg_risk?: boolean;
+  enable_order_book?: boolean;
+  accepting_orders?: boolean;
+  active?: boolean;
+  closed?: boolean;
+  archived?: boolean;
+  tokens?: ClobToken[];
+  rewards?: {
+    rates?: ClobRewardRate[] | null;
+    min_size?: number | string;
+    max_spread?: number | string;
+  } | null;
+};
+type SamplingResponse = { data?: ClobMarket[]; next_cursor?: string };
+
+type MarketUpsertRow = {
+  slug: string;
+  name: string;
+  condition_id: string;
+  clob_token_id_yes: string;
+  clob_token_id_no: string;
+  neg_risk: boolean;
+  midpoint: number;
+  spread: number;
+  status: "Active";
+  strategy: "Delta Neutral";
+  rewards_daily_rate: number;
+  rewards_enabled: true;
+  rewards_min_size: number;
+  rewards_max_spread: number;
+  last_synced_at: string;
+};
+
+const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+
+/** Map one CLOB reward market → a markets upsert row, or null if unusable. */
+function toRow(m: ClobMarket): MarketUpsertRow | null {
+  if (!m.enable_order_book || m.accepting_orders === false) return null;
+  if (m.closed || m.archived) return null;
+  const rates = m.rewards?.rates;
+  if (!rates || rates.length === 0) return null;
+
+  const tokens = m.tokens ?? [];
+  if (tokens.length < 2) return null;
+
+  // Match YES/NO by outcome label; fall back to positional [0]=YES, [1]=NO.
+  const yesTok = tokens.find((t) => (t.outcome ?? "").toUpperCase() === "YES") ?? tokens[0];
+  const noTok =
+    tokens.find((t) => (t.outcome ?? "").toUpperCase() === "NO") ??
+    tokens.find((t) => t !== yesTok) ??
+    tokens[1];
+  const yesId = String(yesTok?.token_id ?? "");
+  const noId = String(noTok?.token_id ?? "");
+  if (!yesId || !noId || yesId === noId) return null;
+
+  const slug = String(m.market_slug ?? "").trim();
+  const conditionId = String(m.condition_id ?? "").trim();
+  if (!slug || !conditionId) return null;
+
+  const yesPrice = Number(yesTok?.price);
+  const midpoint =
+    Number.isFinite(yesPrice) && yesPrice > 0 ? clamp(+yesPrice.toFixed(4), 0, 1) : 0.5;
+
+  const dailyRate = Math.max(0, ...rates.map((r) => Number(r.rewards_daily_rate) || 0));
+  const minSizeRaw = Number(m.rewards?.min_size);
+  const maxSpreadCents = Number(m.rewards?.max_spread);
+
+  return {
+    slug,
+    name: String(m.question ?? slug)
+      .slice(0, 200)
+      .trim(),
+    condition_id: conditionId,
+    clob_token_id_yes: yesId,
+    clob_token_id_no: noId,
+    neg_risk: !!m.neg_risk,
+    midpoint,
+    spread: 0.01,
+    status: "Active",
+    strategy: "Delta Neutral",
+    rewards_daily_rate: dailyRate,
+    rewards_enabled: true,
+    // min_size in shares; max_spread might come in cents (e.g. 4.5) or dollars (e.g. 0.045).
+    rewards_min_size: Number.isFinite(minSizeRaw) ? minSizeRaw : 0,
+    rewards_max_spread: Number.isFinite(maxSpreadCents) && maxSpreadCents > 0
+      ? (maxSpreadCents > 1 ? maxSpreadCents / 100 : maxSpreadCents)
+      : 0.03,
+    last_synced_at: new Date().toISOString(),
+  };
+}
+
+/** Fetch one page of the sampling-markets feed. Returns rows + the next cursor. */
+async function fetchPage(cursor: string): Promise<{ rows: ClobMarket[]; next: string } | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const url = cursor
+      ? `${SAMPLING_MARKETS_URL}?next_cursor=${encodeURIComponent(cursor)}`
+      : SAMPLING_MARKETS_URL;
+    const res = await fetch(url, { headers: { accept: "application/json" }, signal: ctrl.signal });
+    if (!res.ok) return null;
+    const body = (await res.json()) as SamplingResponse;
+    return { rows: Array.isArray(body.data) ? body.data : [], next: body.next_cursor ?? "" };
+  } catch {
+    return null; // network error / abort / geo-block — caller falls back to volume selection
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Sync reward-eligible markets from the CLOB sampling feed into public.markets.
+ * Debounced to one real fetch / 5 min. Silently no-ops on network/geo failures
+ * (the paper engine keeps working off previously-synced rows / volume fallback).
+ */
+export async function syncRewardMarketsFromClob(): Promise<void> {
+  const now = Date.now();
+  if (now - lastRewardSyncAt < REWARD_SYNC_INTERVAL_MS) return;
+  lastRewardSyncAt = now; // claim the window before awaiting — prevents concurrent fetches
+
+  try {
+    const rows: MarketUpsertRow[] = [];
+    const seen = new Set<string>();
+    let cursor = "";
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const res = await fetchPage(cursor);
+      if (!res) break;
+      for (const m of res.rows) {
+        const row = toRow(m);
+        if (row && !seen.has(row.slug)) {
+          seen.add(row.slug);
+          rows.push(row);
+        }
+      }
+      // "LTE=" is the CLOB end-of-list sentinel; empty / repeated cursor also stops.
+      if (!res.next || res.next === "LTE=" || res.next === cursor) break;
+      cursor = res.next;
+    }
+
+    // Keep only the highest-paying markets — that's all the engine selects from.
+    rows.sort((a, b) => b.rewards_daily_rate - a.rewards_daily_rate);
+    const top = rows.slice(0, TOP_N);
+
+    if (top.length > 0) {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      // onConflict "slug": only the columns above are updated, so volume_24h from
+      // the Gamma sync is preserved on markets that appear in both feeds.
+      const { error } = await supabaseAdmin.from("markets").upsert(top, { onConflict: "slug" });
+      if (error) {
+        console.warn("[reward-sync] upsert error", error.message);
+        return;
+      }
+      console.log(
+        `[reward-sync] synced top ${top.length} of ${rows.length} reward markets from CLOB ` +
+          `(max rate $${top[0].rewards_daily_rate}/day)`,
+      );
+    }
+  } catch (e) {
+    console.warn("[reward-sync] syncRewardMarketsFromClob error", (e as Error).message);
+    lastRewardSyncAt = 0; // allow retry on next tick
+  }
+}

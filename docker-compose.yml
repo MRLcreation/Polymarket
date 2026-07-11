@@ -1,0 +1,48 @@
+version: "3.9"
+
+# Polymarket Liquidity Suite — local stack
+services:
+  app:
+    build: .
+    ports: ["3000:3000"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET}
+      POLYMARKET_API_KEY: ${POLYMARKET_API_KEY}
+      POLYMARKET_SECRET: ${POLYMARKET_SECRET}
+      SUPABASE_URL: ${SUPABASE_URL}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+    depends_on: [redis, postgres]
+    restart: unless-stopped
+
+  worker:
+    build: .
+    command: ["bun", "run", ".output/server/workers.mjs"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: redis://redis:6379
+      POLYMARKET_API_KEY: ${POLYMARKET_API_KEY}
+      POLYMARKET_SECRET: ${POLYMARKET_SECRET}
+    depends_on: [redis, postgres]
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    volumes: ["redis-data:/data"]
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: liquidity
+    ports: ["5432:5432"]
+    volumes: ["pg-data:/var/lib/postgresql/data"]
+    restart: unless-stopped
+
+volumes:
+  redis-data:
+  pg-data:

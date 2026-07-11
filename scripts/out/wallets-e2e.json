@@ -1,0 +1,87 @@
+{
+  "pass": 16,
+  "fail": 0,
+  "results": [
+    {
+      "name": "Learner exists",
+      "pass": true,
+      "detail": "67eb99b8"
+    },
+    {
+      "name": "Password login",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Wallets in DB",
+      "pass": true,
+      "detail": "4 rows"
+    },
+    {
+      "name": "No error-boundary crash",
+      "pass": true,
+      "detail": "clean"
+    },
+    {
+      "name": "On /wallets",
+      "pass": true,
+      "detail": "http://localhost:8080/wallets"
+    },
+    {
+      "name": "Live treasury strip",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Live wallet card",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Paper wallets section",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Add wallet CTA",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Add wallet dialog",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Tx dialog",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Activity dialog",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Detail dialog",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Deposit dialog",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "No pageerror",
+      "pass": true,
+      "detail": "none"
+    },
+    {
+      "name": "No render-critical console errors",
+      "pass": true,
+      "detail": "none"
+    }
+  ],
+  "pageErrors": []
+}

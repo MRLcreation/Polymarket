@@ -1,0 +1,1166 @@
+{
+  "generatedAt": "2026-07-10T01:59:49.562Z",
+  "project": "https://cvkhceslxlcmufpucmpg.supabase.co",
+  "verdict": "ALL CRITICAL CHECKS PASSED — database ready for PolyBoot",
+  "summary": {
+    "pass": 176,
+    "fail": 0,
+    "warn": 6,
+    "info": 9,
+    "total": 191
+  },
+  "results": [
+    {
+      "section": "0.env",
+      "id": "SUPABASE_URL",
+      "status": "PASS",
+      "detail": "cvkhceslxlcmufpucmpg.supabase.co"
+    },
+    {
+      "section": "0.env",
+      "id": "SERVICE_ROLE",
+      "status": "PASS",
+      "detail": "set"
+    },
+    {
+      "section": "0.env",
+      "id": "PUBLISHABLE_KEY",
+      "status": "PASS",
+      "detail": "set"
+    },
+    {
+      "section": "0.connection",
+      "id": "auth.admin.listUsers",
+      "status": "PASS",
+      "detail": "users visible (1 sample)"
+    },
+    {
+      "section": "1.tables",
+      "id": "profiles",
+      "status": "PASS",
+      "detail": "8 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "user_roles",
+      "status": "PASS",
+      "detail": "9 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "wallets",
+      "status": "PASS",
+      "detail": "16 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "markets",
+      "status": "PASS",
+      "detail": "1067 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "positions",
+      "status": "PASS",
+      "detail": "38 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "orders",
+      "status": "PASS",
+      "detail": "1641 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "trades",
+      "status": "PASS",
+      "detail": "55 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "strategy_settings",
+      "status": "PASS",
+      "detail": "16 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "wallet_transactions",
+      "status": "PASS",
+      "detail": "8 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "wallet_activity",
+      "status": "PASS",
+      "detail": "131 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "wallet_chain_state",
+      "status": "PASS",
+      "detail": "5 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "wallet_balances",
+      "status": "PASS",
+      "detail": "0 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "rewards",
+      "status": "PASS",
+      "detail": "5 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "risk_events",
+      "status": "PASS",
+      "detail": "1 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "system_logs",
+      "status": "PASS",
+      "detail": "0 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "copy_targets",
+      "status": "PASS",
+      "detail": "0 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "copy_queue",
+      "status": "PASS",
+      "detail": "0 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "external_fills",
+      "status": "PASS",
+      "detail": "0 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "worker_heartbeats",
+      "status": "PASS",
+      "detail": "0 row(s)"
+    },
+    {
+      "section": "1.tables",
+      "id": "siwe_nonces",
+      "status": "PASS",
+      "detail": "0 row(s)"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.user_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.label",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.address",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.balance",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.balance_usdc",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.balance_yes",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.balance_no",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.pnl_24h",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.role",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.status",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.paper_mode",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.network",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.source",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.encrypted_private_key",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.created_at",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.updated_at",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.rewards_usdc (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.api_status (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.country (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.funder_address (optional)",
+      "status": "WARN",
+      "detail": "MISSING — column wallets.funder_address does not exist"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallets.signature_type (optional)",
+      "status": "WARN",
+      "detail": "MISSING — column wallets.signature_type does not exist"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.name",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.slug",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.status",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.condition_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.clob_token_id_yes",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.clob_token_id_no",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.midpoint",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.spread",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.neg_risk (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.volume_24h (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.last_synced_at (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "markets.strategy (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "positions.id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "positions.wallet_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "positions.market_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "positions.quantity",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "positions.avg_price",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "positions.status",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "positions.token_id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "positions.outcome (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "positions.side (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "positions.last_mark (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "positions.entry_time (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.wallet_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.market_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.side",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.price",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.size",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.status",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.filled (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.paper (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.token_id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.outcome (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.external_id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.client_order_id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "orders.amount_usdc (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "trades.id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "trades.wallet_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "trades.executed_at",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "trades.pnl (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "trades.price (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "trades.size (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "trades.side (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "trades.paper (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "trades.market_id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "strategy_settings.wallet_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "strategy_settings.mode",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "strategy_settings.engine_running",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "strategy_settings.exposure_limit",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "strategy_settings.daily_loss_limit",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "strategy_settings.order_cap",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "strategy_settings.extreme_odds_override (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "strategy_settings.lambda_dir (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "strategy_settings.deploy_fraction (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "strategy_settings.markets_per_tick (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "strategy_settings.entry_fill_secs (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "strategy_settings.close_after_secs (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.wallet_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.user_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.type",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.amount",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.status",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.created_at",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.token (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.tx_hash (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.chain (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.to_address (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.from_address (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_transactions.log_index (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_activity.id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_activity.action",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_activity.created_at",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_activity.wallet_id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_activity.user_id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_activity.actor_id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "wallet_activity.details (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "rewards.id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "rewards.wallet_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "rewards.total (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "rewards.claimed_at (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "rewards.market_id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "rewards.computed_at (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "rewards.sigma (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "rewards.loss (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "rewards.objective (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "risk_events.id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "risk_events.type",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "risk_events.occurred_at",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "risk_events.wallet_id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "risk_events.severity (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "risk_events.message (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_targets.id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_targets.user_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_targets.source_address (optional)",
+      "status": "WARN",
+      "detail": "MISSING — column copy_targets.source_address does not exist"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_targets.enabled (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_targets.label (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_targets.size_scale (optional)",
+      "status": "WARN",
+      "detail": "MISSING — column copy_targets.size_scale does not exist"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_targets.max_notional (optional)",
+      "status": "WARN",
+      "detail": "MISSING — column copy_targets.max_notional does not exist"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_queue.id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_queue.status",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_queue.target_id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_queue.user_id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_queue.source_tx (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_queue.side (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_queue.size (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_queue.price (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "copy_queue.payload (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "profiles.id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "profiles.email (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "profiles.display_name (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "profiles.avatar_url (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "profiles.created_at (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "profiles.wallet_address (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "user_roles.user_id",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "user_roles.role",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "2.columns",
+      "id": "user_roles.id (optional)",
+      "status": "PASS",
+      "detail": "present"
+    },
+    {
+      "section": "3.rpc",
+      "id": "has_role",
+      "status": "PASS",
+      "detail": "callable · admin gate"
+    },
+    {
+      "section": "3.rpc",
+      "id": "ensure_my_paper_wallets",
+      "status": "PASS",
+      "detail": "installed · not authenticated · paper seed (auth.uid)"
+    },
+    {
+      "section": "3.rpc",
+      "id": "seed_paper_wallets",
+      "status": "PASS",
+      "detail": "installed · insert or update on table \"wallets\" violates foreign key constraint \"wallets_user_id_fkey\" · admin seed"
+    },
+    {
+      "section": "3.rpc",
+      "id": "fill_trade_and_settle",
+      "status": "PASS",
+      "detail": "responded: order not found: 00000000-0000-0000-0000-000000000001 · paper/live fill"
+    },
+    {
+      "section": "3.rpc",
+      "id": "cancel_pending_order",
+      "status": "PASS",
+      "detail": "callable · order cancel"
+    },
+    {
+      "section": "3.rpc",
+      "id": "confirm_wallet_tx",
+      "status": "PASS",
+      "detail": "callable · deposit/withdraw confirm"
+    },
+    {
+      "section": "3.rpc",
+      "id": "fail_wallet_tx",
+      "status": "PASS",
+      "detail": "callable · tx fail refund"
+    },
+    {
+      "section": "3.rpc",
+      "id": "credit_onchain_deposit",
+      "status": "PASS",
+      "detail": "installed (needs args) · Could not find the function public.credit_onchain_deposit without parameters in the schema · on-chain deposit credit"
+    },
+    {
+      "section": "4.security",
+      "id": "anon cannot select wallets secrets",
+      "status": "PASS",
+      "detail": "permission denied for table wallets"
+    },
+    {
+      "section": "4.security",
+      "id": "authenticated cannot select encrypted_private_key",
+      "status": "PASS",
+      "detail": "permission denied for table wallets"
+    },
+    {
+      "section": "4.security",
+      "id": "authenticated safe wallet SELECT",
+      "status": "PASS",
+      "detail": "10 rows"
+    },
+    {
+      "section": "5.data",
+      "id": "paper wallets",
+      "status": "INFO",
+      "detail": "12"
+    },
+    {
+      "section": "5.data",
+      "id": "live wallets",
+      "status": "INFO",
+      "detail": "4"
+    },
+    {
+      "section": "5.data",
+      "id": "live with signing key",
+      "status": "INFO",
+      "detail": "4"
+    },
+    {
+      "section": "5.data",
+      "id": "paper wallets with cash",
+      "status": "PASS",
+      "detail": "12 funded"
+    },
+    {
+      "section": "5.data",
+      "id": "all wallets have address",
+      "status": "PASS",
+      "detail": "ok"
+    },
+    {
+      "section": "5.data",
+      "id": "markets total",
+      "status": "INFO",
+      "detail": "1067"
+    },
+    {
+      "section": "5.data",
+      "id": "markets with CLOB tokens",
+      "status": "PASS",
+      "detail": "50+ sample"
+    },
+    {
+      "section": "5.data",
+      "id": "engines running",
+      "status": "INFO",
+      "detail": "16"
+    },
+    {
+      "section": "5.data",
+      "id": "wallet_transactions",
+      "status": "INFO",
+      "detail": "8"
+    },
+    {
+      "section": "5.data",
+      "id": "open positions",
+      "status": "INFO",
+      "detail": "29"
+    },
+    {
+      "section": "5.data",
+      "id": "copy_targets",
+      "status": "INFO",
+      "detail": "0"
+    },
+    {
+      "section": "5.data",
+      "id": "copy_queue",
+      "status": "INFO",
+      "detail": "0"
+    },
+    {
+      "section": "6.write",
+      "id": "system_logs insert",
+      "status": "WARN",
+      "detail": "schema variant: null value in column \"component\" of relation \"system_logs\" violates not-null con"
+    },
+    {
+      "section": "6.write",
+      "id": "markets upsert",
+      "status": "PASS",
+      "detail": "3ef068a1"
+    },
+    {
+      "section": "7.repair",
+      "id": "none_needed",
+      "status": "PASS",
+      "detail": "no FAIL items"
+    }
+  ],
+  "howToRepair": {
+    "oneScript": "scripts/POLYBOOT_ONE_SCRIPT.sql",
+    "setupGuide": "SETUP.md",
+    "fullSchemaLegacy": "scripts/1/schema-bundle-safe.sql",
+    "sqlDashboardCheck": "scripts/check-all-schema.sql"
+  }
+}
