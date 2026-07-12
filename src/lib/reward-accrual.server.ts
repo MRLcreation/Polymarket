@@ -40,12 +40,12 @@ export type AccrueResult = {
   capped?: boolean;
 };
 
-/** Max estimated farming credit per wallet per UTC day (paper + live ledger). */
-const MAX_USD_PER_WALLET_PER_DAY = 50;
+/** Max ESTIMATED farming credit per wallet per UTC day (NOT venue USDC). */
+const MAX_USD_PER_WALLET_PER_DAY = 15;
 /** Cap how much of a market's daily rate one wallet can claim in one tick. */
-const MAX_SHARE_OF_DAILY_RATE_PER_TICK = 0.02; // 2% of rate_per_day per tick max
-/** Absolute per-tick ceiling */
-const MAX_USD_PER_TICK = 0.25;
+const MAX_SHARE_OF_DAILY_RATE_PER_TICK = 0.005; // 0.5% of rate_per_day per tick max
+/** Absolute per-tick ceiling — keep paper estimates conservative */
+const MAX_USD_PER_TICK = 0.05;
 
 /**
  * Record one farming tick and credit the wallet rewards bucket.

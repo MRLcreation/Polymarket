@@ -304,14 +304,16 @@ export function aggregatePortfolio(input: {
     const positionsCost = costByWallet.get(w.id) ?? 0;
     const marketValue = markByWallet.get(w.id) ?? 0;
     const reservedCash = reservedByWallet.get(w.id) ?? 0;
-    const equity = cash + rewards + marketValue;
+    // Trading equity excludes estimated rewards (not venue cash / not trade PnL).
+    const tradingEquity = cash + marketValue;
+    const equity = tradingEquity + rewards;
     return {
       id: w.id,
       label: w.label,
       role: w.role,
       startingBalance: starting,
       cash,
-      rewards,
+      rewards, // ESTIMATED farming credit only — do not treat as realized edge
       reservedCash,
       positionsCost,
       marketValue,
@@ -319,7 +321,8 @@ export function aggregatePortfolio(input: {
       realizedLifetime: num(w.pnl_24h),
       realizedToday: realizedTodayByWallet.get(w.id) ?? 0,
       equity,
-      roi: starting > 0 ? ((equity - starting) / starting) * 100 : 0,
+      // ROI from trades + marks only (rewards excluded so they cannot inflate "edge")
+      roi: starting > 0 ? ((tradingEquity - starting) / starting) * 100 : 0,
     };
   });
 
@@ -330,11 +333,15 @@ export function aggregatePortfolio(input: {
   const positionsCost = walletCards.reduce((a, w) => a + w.positionsCost, 0);
   const marketValue = walletCards.reduce((a, w) => a + w.marketValue, 0);
   const reservedCash = walletCards.reduce((a, w) => a + w.reservedCash, 0);
-  const equity = cash + rewards + marketValue;
+  const tradingEquity = cash + marketValue;
+  const equity = tradingEquity + rewards;
   const unrealized = marketValue - positionsCost;
   realized.lifetime = walletCards.reduce((a, w) => a + w.realizedLifetime, 0);
 
   const wins = sellPnls.filter((p) => p > 0).length;
+
+  // Identity: cash + openCost ≈ start + realized  (rewards excluded from cash identity)
+  const unaccounted = cash + positionsCost - startingBalance - realized.lifetime;
 
   return {
     cash,
@@ -346,8 +353,8 @@ export function aggregatePortfolio(input: {
     reservedCash,
     equity,
     netExposure,
-    unaccounted: equity - (startingBalance + realized.lifetime + unrealized + rewards),
-    roi: startingBalance > 0 ? ((equity - startingBalance) / startingBalance) * 100 : 0,
+    unaccounted,
+    roi: startingBalance > 0 ? ((tradingEquity - startingBalance) / startingBalance) * 100 : 0,
     realized,
     volume,
     netToday: realized.today + unrealized,

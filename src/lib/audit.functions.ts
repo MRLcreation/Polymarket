@@ -106,9 +106,13 @@ export async function computeLedgerAudit(
       const rewardsCredited = Number(w.rewards_usdc ?? 0);
       const pnl24h = Number(w.pnl_24h ?? 0);
 
-      // What cash SHOULD be if every movement went through the trade ledger.
-      const expectedCash = starting - buyCost + sellProceeds + rewardsCredited;
+      // Cash (balance_usdc) moves only via trade settlement — NOT via rewards.
+      // rewards_usdc is a separate bucket (estimated farming credit). Adding it
+      // into expectedCash falsely reports "unaccounted" ≈ −rewards.
+      const expectedCash = starting - buyCost + sellProceeds;
       const cashDelta = r2(actualCash - expectedCash);
+      // Full book: cash + rewards + open inventory cost should track start + pnl
+      // (open cost is checked separately via inventoryDelta).
 
       // Cost basis that should still be open per the ledger:
       // every buy adds cost; every sell removes (proceeds − pnl) of cost basis
