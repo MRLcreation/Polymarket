@@ -351,7 +351,7 @@ function StrategyPage() {
     mutationFn: async () => runWipe({}),
     onSuccess: (r) => {
       toast.success(
-        `Account wiped — ${r.wiped} paper wallet(s) removed; starter wallets reseeded.`,
+        `Account wiped — ${r.wiped} paper wallet(s) removed, ${r.seeded} fresh wallet(s) created.`,
       );
       setWalletId(null);
       void qc.invalidateQueries();

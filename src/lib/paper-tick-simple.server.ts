@@ -13,16 +13,21 @@
 //     rewards / redeem $1 (the real never-lose).
 //
 // Model (per tick):
-//   0. RECONCILE resting maker BUYs (strictCross) + mark open inventory to book
+//   0. RECONCILE resting maker BUYs (fill at OUR limit, behind the queue) + mark
 //   1. RE-HEDGE / emergency flatten orphans; never-lose TP only on complete sets
 //   2. ENTRY: paired YES+NO maker quotes on reward mid-band markets
 //   3. Accrue estimated LP rewards while two-sided limits rest
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
-import { getLiveBook, getTickSize, type LiveBook } from "./market-data.server";
+import { getLiveBook, getRecentTrades, getTickSize, type LiveBook } from "./market-data.server";
 import { buildDnQuotes } from "./dn-strategy";
-import { simulateFill } from "./paper-matcher.server";
+import {
+  queueAheadOf,
+  simulateFill,
+  simulateMakerFillFromTrades,
+} from "./paper-matcher.server";
+import { settleResolvedPositions } from "./paper-settlement.server";
 
 export type SimpleTickResult = {
   ok: true;
@@ -51,6 +56,22 @@ export type SimpleTickResult = {
   directionalMarkets: number;
   bestSetPrice: number | null;
   bestName: string | null;
+  // ── Settlement: the only numbers that prove the strategy made money ──────
+  /** Positions redeemed this tick because their market RESOLVED. */
+  settled: number;
+  /** Of those, tokens that redeemed at $1.00. */
+  settledWins: number;
+  /** Of those, tokens that redeemed at $0.00 — the real, realized losses. */
+  settledLosses: number;
+  /** Net realized P&L from settlement, after gas. Can and should go negative. */
+  realizedPnl: number;
+  /** Polygon gas paid to redeem. */
+  gasPaid: number;
+  /** Reward USD actually paid out — a closed day that reached Polymarket's $1 min. */
+  rewardsPaid: number;
+  /** Reward USD FORFEITED — a closed day that fell short of the $1 min. Real money
+   *  a real wallet never receives, and the number that exposes a too-small wallet. */
+  rewardsForfeited: number;
 };
 
 // ── Tunables (Delta-Neutral reward farming — client V2) ───────────────────
@@ -70,9 +91,20 @@ const MAKER_MAX_SPREAD = 0.06;
 const MIN_HOLD_MS = 30 * 60_000;
 // Maker pair-quotes to post per wallet per tick.
 const MAX_QUOTES_PER_TICK = 3;
-// Rest longer so rewards accrue (maker must rest on book). Cancel-replace
-// after this window if not filled; re-quote at drifted bid next tick.
-const QUOTE_TTL_MS = 10 * 60_000; // 10 minutes
+// How long a maker quote is allowed to REST before we cancel-replace it.
+//
+// This was 10 MINUTES, and it is why paper never filled a single order.
+//
+// Measured on live Polymarket books: a bid resting at the touch sits behind a
+// queue of 14,000–676,000 shares, while real sell flow into that bid runs at
+// 0–700 shares/min. Median TIME-TO-FILL is ~557 minutes — over NINE HOURS.
+// Cancelling after 10 minutes destroys the order roughly 55x before it could
+// ever reach the front of the queue. The engine was quoting into the void.
+//
+// This is also why liquidity-reward farming works at all: you are paid to rest
+// in the book precisely BECAUSE you almost never get filled. Resting is the
+// product, not a side effect — so the TTL must be measured in hours, not minutes.
+const QUOTE_TTL_MS = 6 * 60 * 60_000; // 6 hours
 // Extreme-odds band: skip quoting / entry outside this midpoint range.
 // Aligns with algo doc "stop quoting at extreme odds" (stricter than 0.05–0.95).
 const MID_MIN = 0.15;
@@ -113,6 +145,13 @@ async function withUserTickLock<T>(userId: string, fn: () => Promise<T>): Promis
       directionalMarkets: 0,
       bestSetPrice: null,
       bestName: null,
+      settled: 0,
+      settledWins: 0,
+      settledLosses: 0,
+      realizedPnl: 0,
+      gasPaid: 0,
+      rewardsPaid: 0,
+      rewardsForfeited: 0,
     } as T;
   }
   let release!: () => void;
@@ -144,6 +183,8 @@ type MarketRow = {
   id: string;
   name: string;
   midpoint: number | null;
+  /** Polymarket conditionId — the key for the public trade tape. */
+  condition_id: string | null;
   clob_token_id_yes: string | null;
   clob_token_id_no: string | null;
   volume_24h: number | null;
@@ -392,6 +433,13 @@ async function runSimplePaperTickLocked(
     directionalMarkets: 0,
     bestSetPrice: null,
     bestName: null,
+    settled: 0,
+    settledWins: 0,
+    settledLosses: 0,
+    realizedPnl: 0,
+    gasPaid: 0,
+    rewardsPaid: 0,
+    rewardsForfeited: 0,
   };
 
   // ── Refresh the markets table from Polymarket (CRITICAL) ──────────────────
@@ -468,6 +516,47 @@ async function runSimplePaperTickLocked(
     .in("wallet_id", walletIds)
     .neq("mode", "delta_neutral");
 
+  // ── SETTLEMENT: resolved markets redeem (winner $1.00, loser $0.00) ────────
+  // Runs FIRST, before the risk gate, so realized losses can actually trip the
+  // daily-loss halt. Until this existed, a losing leg just sat open forever and
+  // the loss never appeared anywhere — which is why paper only ever went up.
+  try {
+    const settlement = await settleResolvedPositions(sb, walletIds);
+    result.settled = settlement.settled;
+    result.settledWins = settlement.wins;
+    result.settledLosses = settlement.losses;
+    result.realizedPnl = settlement.realizedPnl;
+    result.gasPaid = settlement.gasPaid;
+    if (settlement.settled > 0) {
+      // Balances moved — refresh the local copies before anything spends them.
+      const { data: fresh } = await sb
+        .from("wallets")
+        .select("id,balance_usdc")
+        .in("id", walletIds);
+      const freshById = new Map((fresh ?? []).map((w) => [w.id, Number(w.balance_usdc ?? 0)]));
+      for (const w of wallets) {
+        const b = freshById.get(w.id);
+        if (b != null) w.balance_usdc = b;
+      }
+    }
+  } catch (e) {
+    console.warn("[simple-tick] settlement skipped:", (e as Error).message);
+  }
+
+  // ── REWARD PAYOUT: Polymarket's $1.00 daily minimum ───────────────────────
+  // Runs BEFORE today's samples accrue, so it only ever judges a CLOSED UTC day.
+  // A day that earned under $1 pays NOTHING and does not roll over. Model it, or
+  // paper quietly banks money a real wallet would never have received.
+  try {
+    const { settleDailyRewards } = await import("./reward-accrual.server");
+    for (const p of await settleDailyRewards(sb, walletIds)) {
+      result.rewardsPaid = +(result.rewardsPaid + p.paid).toFixed(6);
+      result.rewardsForfeited = +(result.rewardsForfeited + p.forfeited).toFixed(6);
+    }
+  } catch (e) {
+    console.warn("[simple-tick] reward payout skipped:", (e as Error).message);
+  }
+
   // ── RISK GATE: daily loss → halt engine + cancel resting (no new risk) ───
   const dayStart = new Date();
   dayStart.setUTCHours(0, 0, 0, 0);
@@ -529,7 +618,9 @@ async function runSimplePaperTickLocked(
   // ── Load candidate markets (rewards-eligible mid-band only) ─────────────
   const freshCutoff = new Date(Date.now() - 6 * 60 * 60_000).toISOString(); // 6h
   const rewardCols =
-    "id,name,midpoint,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size";
+    // condition_id is required to pull the market's TRADE TAPE — the only source
+    // that shows what actually fills a resting order (see paper-matcher).
+    "id,name,midpoint,condition_id,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size";
   const filtered = (cols: string, requireFresh: boolean) => {
     let q = sb
       .from("markets")
@@ -632,7 +723,7 @@ async function runSimplePaperTickLocked(
     filledMarketByWallet.get(walletId)!.add(marketId);
   };
 
-  // ── PHASE 0: RECONCILE resting maker orders (honest strictCross fills) ────
+  // ── PHASE 0: RECONCILE resting maker orders (fill at own limit, queue-aware) ─
   const { data: restingOrders } = await sb
     .from("orders")
     .select(
@@ -652,26 +743,43 @@ async function runSimplePaperTickLocked(
     const ageMs = now0 - new Date(o.created_at).getTime();
 
     if (book) {
-      const sim = simulateFill({
+      // MAKER reconcile, driven by the TRADE TAPE — not the book.
+      //
+      // A resting bid is hit by a taker who SELLS into it. That taker removes
+      // liquidity and never appears in the book, so a book snapshot cannot tell
+      // us anything about our fills. The public trade tape can: our BUY at L is
+      // filled by SELL prints at price <= L, minus whatever queue was ahead of us.
+      const limitPrice = Number(o.price);
+      const mkt = marketById.get(o.market_id);
+      const trades = mkt?.condition_id ? await getRecentTrades(mkt.condition_id) : [];
+
+      const sim = simulateMakerFillFromTrades({
         side: "BUY",
-        limitPrice: Number(o.price),
-        size: remaining,
-        book,
-        strictCross: true,
+        limitPrice,
+        tokenId: o.token_id,
+        orderSize: Number(o.size),
+        alreadyFilled: Number(o.filled),
+        placedAtMs: new Date(o.created_at).getTime(),
+        trades,
+        queueAhead: queueAheadOf(book, "BUY", limitPrice),
       });
+
       if (sim.filledSize > 0) {
-        const cost = sim.filledSize * sim.vwap;
+        const fillQty = Math.min(sim.filledSize, remaining);
+        const cost = fillQty * sim.price;
         const have = cash.get(o.wallet_id) ?? 0;
         if (cost <= have + 1e-9) {
-          const r = await fillRestingSlice(sb, o, sim.filledSize, sim.vwap);
+          const r = await fillRestingSlice(sb, o, fillQty, sim.price);
           if (r.ok) {
             cash.set(o.wallet_id, have - cost);
             result.makerFills++;
             result.fills++;
-            o.filled = +(Number(o.filled) + sim.filledSize).toFixed(4);
+            o.filled = +(Number(o.filled) + fillQty).toFixed(4);
             addFilled(o.wallet_id, o.market_id);
             console.log(
-              `[simple-tick] MAKER FILL: ${sim.filledSize} ${o.outcome} @ $${sim.vwap} (order ${o.id.slice(0, 8)})`,
+              `[simple-tick] MAKER FILL: ${fillQty} ${o.outcome} @ $${sim.price} (own limit) ` +
+                `— ${sim.prints} prints, ${sim.qualifyingVolume} sh traded into us, ` +
+                `order ${o.id.slice(0, 8)}`,
             );
           } else {
             console.warn("[simple-tick] maker fill settle failed:", r.error);
@@ -1298,12 +1406,12 @@ async function runSimplePaperTickLocked(
         `[simple-tick] PAIR QUOTE (limit @ bid): ${qY.size} YES @ $${qY.price} + ${qN.size} NO @ $${qN.price} (set $${setPrice.toFixed(3)}) — "${(m.name ?? "").slice(0, 40)}" wallet=${w.id.slice(0, 8)}`,
       );
 
-      // Farming visibility on new quote (resting pair) — same path as live.
+      // Score the resting pair against Polymarket's official reward program.
+      // Both books go in: the YES book sets the adjusted midpoint, and both are
+      // needed to estimate the competing liquidity we are split pro-rata against.
       try {
         const { accrueFarmingReward } = await import("./reward-accrual.server");
         const rate = Number(m.rewards_daily_rate ?? 0) || 0;
-        const midY = bookY.midpoint ?? (bookY.bestBid + bookY.bestAsk) / 2;
-        const mid = Number.isFinite(midY) ? midY : 0.5;
         const accr = await accrueFarmingReward(sb, {
           walletId: w.id,
           marketId: m.id,
@@ -1311,11 +1419,11 @@ async function runSimplePaperTickLocked(
           paper: true,
           ratePerDay: rate,
           intervalSec: 45,
-          midpoint: mid,
-          bestBid: bookY.bestBid,
-          bestAsk: bookY.bestAsk,
-          bidSize: qY.size,
-          askSize: qN.size,
+          yesPrice: qY.price,
+          noPrice: qN.price,
+          size: qY.size,
+          bookYes: bookY,
+          bookNo: bookN,
           rewardsMaxSpread: maxSpread,
           rewardsMinSize: minSize,
           mode: "delta_neutral",
@@ -1323,7 +1431,8 @@ async function runSimplePaperTickLocked(
         if (accr.ok && accr.usd > 0) {
           result.rewards += 1;
           console.log(
-            `[simple-tick] REWARD +$${accr.usd.toFixed(4)} rate/day=$${rate.toFixed(2)} mid=${mid.toFixed(3)}`,
+            `[simple-tick] REWARD +$${accr.usd.toFixed(6)} (share=${(accr.share * 100).toFixed(4)}% ` +
+              `Qmin=${accr.qMin.toFixed(2)} pool=$${rate.toFixed(2)}/day)`,
           );
         }
       } catch (e) {
@@ -1372,7 +1481,16 @@ async function runSimplePaperTickLocked(
     type RestKey = string;
     const pairRest = new Map<
       RestKey,
-      { walletId: string; marketId: string; yesSize: number; noSize: number }
+      {
+        walletId: string;
+        marketId: string;
+        yesSize: number;
+        noSize: number;
+        // The scoring function needs each order's DISTANCE FROM THE MIDPOINT, so
+        // we must carry the resting limit prices — not just the sizes.
+        yesPrice: number;
+        noPrice: number;
+      }
     >();
     for (const o of restForRewards ?? []) {
       const rem = Math.max(0, Number(o.size) - Number(o.filled));
@@ -1383,21 +1501,30 @@ async function runSimplePaperTickLocked(
         marketId: o.market_id,
         yesSize: 0,
         noSize: 0,
+        yesPrice: 0,
+        noPrice: 0,
       };
-      if ((o.outcome ?? "").toUpperCase() === "NO") cur.noSize += rem;
-      else cur.yesSize += rem;
+      if ((o.outcome ?? "").toUpperCase() === "NO") {
+        cur.noSize += rem;
+        cur.noPrice = Number(o.price);
+      } else {
+        cur.yesSize += rem;
+        cur.yesPrice = Number(o.price);
+      }
       pairRest.set(key, cur);
     }
 
     for (const pr of pairRest.values()) {
       // Only score true two-sided resting quotes (DN requirement for rewards).
       if (pr.yesSize < MIN_QTY_PER_LEG || pr.noSize < MIN_QTY_PER_LEG) continue;
+      if (!(pr.yesPrice > 0) || !(pr.noPrice > 0)) continue;
       const m = marketById.get(pr.marketId);
       if (!m?.clob_token_id_yes || !m.clob_token_id_no) continue;
       const rate = Number(m.rewards_daily_rate ?? 0) || 0;
       if (rate <= 0) continue;
       const bookY = await bookFor(m.clob_token_id_yes);
-      if (!bookY) continue;
+      const bookN = await bookFor(m.clob_token_id_no);
+      if (!bookY || !bookN) continue;
       const mid = bookY.midpoint ?? (bookY.bestBid + bookY.bestAsk) / 2;
       if (!(mid >= MID_MIN && mid <= MID_MAX)) continue;
       const rewardMaxSpread = Number(m.rewards_max_spread ?? 0);
@@ -1411,11 +1538,13 @@ async function runSimplePaperTickLocked(
         paper: true,
         ratePerDay: rate,
         intervalSec: 45,
-        midpoint: mid,
-        bestBid: bookY.bestBid,
-        bestAsk: bookY.bestAsk,
-        bidSize: Math.min(pr.yesSize, pr.noSize),
-        askSize: Math.min(pr.yesSize, pr.noSize),
+        yesPrice: pr.yesPrice,
+        noPrice: pr.noPrice,
+        // Q_min is driven by min(Q_one, Q_two) — the pair is scored on its
+        // WEAKER leg, so extra size on the heavier leg earns nothing.
+        size: Math.min(pr.yesSize, pr.noSize),
+        bookYes: bookY,
+        bookNo: bookN,
         rewardsMaxSpread: maxSpread,
         rewardsMinSize: minSize,
         mode: "delta_neutral",
@@ -1463,6 +1592,12 @@ async function runSimplePaperTickLocked(
       `quoted=${result.quoted} makerFills=${result.makerFills} exits=${result.exits} ` +
       `rehedges=${result.rehedges} emergencyFlat=${result.emergencyFlattens} riskHalts=${result.riskHalts} ` +
       `HEDGED_NEVER_LOSE=${result.hedgedNeverLoseMarkets} DIRECTIONAL=${result.directionalMarkets} ` +
+      // SETTLED is the honest scoreboard: realizedPnl is money that actually
+      // changed hands at resolution. Everything else is still just a mark.
+      `| SETTLED=${result.settled} (W${result.settledWins}/L${result.settledLosses}) ` +
+      `realizedPnl=$${result.realizedPnl.toFixed(4)} gas=$${result.gasPaid.toFixed(2)} ` +
+      `rewardsPaid=$${result.rewardsPaid.toFixed(4)} ` +
+      `rewardsFORFEITED=$${result.rewardsForfeited.toFixed(4)} ` +
       `cancelled=${result.cancelled} resting=${result.resting} skipped=${result.skipped} ` +
       `| scan=${result.scanned} held=${result.held} booksReal=${result.booksReal} ` +
       `noRealBooks=${result.noRealBooks} bestSet=${result.bestSetPrice ?? "n/a"}${result.bestName ? ` "${result.bestName.slice(0, 30)}"` : ""}`,
