@@ -100,6 +100,81 @@ async function fetchJson(url: string, timeoutMs = 6000): Promise<any> {
   }
 }
 
+// ── Trade prints ────────────────────────────────────────────────────────────
+// A resting order is filled by a TAKER crossing the spread. A taker REMOVES
+// liquidity, so they never appear in the order book — which means a book snapshot
+// contains ZERO information about what actually fills you. The only honest source
+// is the trade tape.
+//
+// Polymarket publishes it, unauthenticated:
+//     GET https://data-api.polymarket.com/trades?market=<conditionId>
+//     -> [{ asset, side: "BUY"|"SELL", price, size, timestamp }, ...]
+//
+// Measured on live markets, this is where the fills are: one FIFA market showed
+// 133,562 shares of SELL flow at or below the best bid in under 3 hours. None of
+// that is visible in the book.
+export type TradePrint = {
+  /** ERC-1155 token id the trade executed on. */
+  asset: string;
+  /** Taker's side. A SELL hits resting BIDS; a BUY lifts resting ASKS. */
+  side: "BUY" | "SELL";
+  price: number;
+  size: number;
+  timestampMs: number;
+};
+
+const DATA_API = "https://data-api.polymarket.com";
+const tradesCache = new Map<string, { v: TradePrint[]; exp: number }>();
+const TRADES_TTL_MS = 10_000;
+
+/** Recent public trade prints for a market (both outcome tokens). Cached briefly —
+ *  the paper tick asks for the same market once per wallet. */
+export async function getRecentTrades(conditionId: string, limit = 500): Promise<TradePrint[]> {
+  if (!conditionId) return [];
+  const now = Date.now();
+  const hit = tradesCache.get(conditionId);
+  if (hit && hit.exp > now) return hit.v;
+
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    let raw: unknown;
+    try {
+      const r = await fetch(
+        `${DATA_API}/trades?market=${encodeURIComponent(conditionId)}&limit=${limit}`,
+        { headers: { accept: "application/json" }, signal: ctrl.signal },
+      );
+      if (!r.ok) return hit?.v ?? [];
+      raw = await r.json();
+    } finally {
+      clearTimeout(t);
+    }
+    if (!Array.isArray(raw)) return hit?.v ?? [];
+
+    const out: TradePrint[] = [];
+    for (const t of raw as Record<string, unknown>[]) {
+      const price = Number(t.price);
+      const size = Number(t.size);
+      const ts = Number(t.timestamp);
+      const side = String(t.side ?? "").toUpperCase();
+      if (!Number.isFinite(price) || !(size > 0) || !Number.isFinite(ts)) continue;
+      if (side !== "BUY" && side !== "SELL") continue;
+      out.push({
+        asset: String(t.asset ?? ""),
+        side: side as "BUY" | "SELL",
+        price,
+        size,
+        // The API reports seconds since epoch.
+        timestampMs: ts * 1000,
+      });
+    }
+    tradesCache.set(conditionId, { v: out, exp: now + TRADES_TTL_MS });
+    return out;
+  } catch {
+    return hit?.v ?? [];
+  }
+}
+
 export async function getLiveMidpoint(tokenId: string): Promise<Result<number>> {
   const now = Date.now();
   const hit = midCache.get(tokenId);

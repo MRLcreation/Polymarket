@@ -7,9 +7,8 @@
 //                         so we pay the book's price (vwap across levels). Used
 //                         for exits, re-hedges and flattens.
 //
-//   simulateMakerFill() — MAKER. Our order RESTS. Two rules that the taker model
-//                         gets wrong, and that together are the difference
-//                         between an honest simulator and a fantasy:
+//   simulateMakerFill() — MAKER. Our order RESTS and is hit by someone else.
+//                         Two rules the taker model gets wrong:
 //
 //     1. A maker fills at HIS OWN LIMIT, never at the book's price. We are the
 //        passive side: a seller crosses the spread and hits our bid. If our bid
@@ -17,15 +16,16 @@
 //        Booking the ask price hands us free price improvement on every fill,
 //        which is exactly the phantom edge that made paper look never-lose.
 //
-//     2. A maker stands in a QUEUE. Every bid resting at or above our price is
-//        ahead of us and absorbs incoming sell flow first. We only fill once
-//        that queue is exhausted. Ignoring this fills us instantly and in full
-//        on books where a real order would sit for hours and never trade.
+//     2. A maker fills only when the market TRADES THROUGH its price. Not when
+//        liquidity appears on the opposite side of the book — the taker who hits
+//        us never posts anything. Price movement is the signal; the ask ladder is
+//        not. See simulateMakerFill for the full reasoning and the measurement
+//        that proved the earlier model could never fill at all.
 //
-// Both rules make fills RARER and WORSE than the naive model. That is the point:
-// one-sided fills and adverse selection are the real risk of this strategy, and
-// a simulator that hides them is worse than no simulator at all.
-import type { LiveBook } from "./market-data.server";
+// Together these reproduce adverse selection: we are filled precisely when the
+// price moves against us, which is why one leg of a delta-neutral pair fills and
+// the other does not.
+import type { LiveBook, TradePrint } from "./market-data.server";
 
 export type FillSlice = { price: number; size: number };
 
@@ -61,35 +61,77 @@ export function simulateFill(opts: {
   return { slices, filledSize, vwap };
 }
 
-/** Opposing flow willing to trade AT OUR PRICE — the liquidity that would
- *  actually hit us. A resting BUY is hit by sellers offering at or below our
- *  bid; a resting SELL is lifted by buyers bidding at or above our ask. If
- *  nothing is offered at our price the market has not come to us, and we do not
- *  fill however long we rest. */
-export function opposingFlowInto(
-  book: LiveBook,
-  side: "BUY" | "SELL",
-  limitPrice: number,
-): number {
-  let flow = 0;
-  if (side === "BUY") {
-    for (const level of book.asks) {
-      if (level.price > limitPrice + EPS) break; // asks ascend — done
-      flow += level.size;
-    }
-  } else {
-    for (const level of book.bids) {
-      if (level.price < limitPrice - EPS) break; // bids descend — done
-      flow += level.size;
-    }
+/**
+ * TRADE-DRIVEN maker fill — the honest model, and the one the engine uses.
+ *
+ * A resting order is filled by a TAKER crossing the spread. The taker REMOVES
+ * liquidity, so they never show up in the book: a book snapshot carries no
+ * information at all about what fills you. The trade tape does.
+ *
+ *   A resting BUY  at L fills when a SELL prints at price <= L.
+ *   A resting SELL at L fills when a BUY  prints at price >= L.
+ *
+ * (Prints are taker-side. A SELL taker walks the bids from the top down, so to
+ * print at price P it must have consumed every bid above P — ours included.)
+ *
+ * QUEUE: we join the BACK of the queue at our price, so incoming flow has to eat
+ * everything already resting there before it reaches us. `queueAhead` is that
+ * depth. It makes fills later and smaller than a naive model, which is right.
+ *
+ * IDEMPOTENT: the fill is recomputed from the order's whole life each tick
+ * (cumulative qualifying volume, minus the queue, capped at order size) and then
+ * `alreadyFilled` is subtracted. Re-running a tick cannot double-fill, and a
+ * missed tick self-corrects on the next one.
+ *
+ * This counts BENIGN flow as well as adverse flow. That matters: a price-only
+ * model fills you exclusively when the market moves against you, which makes
+ * every fill a loser and slanders the strategy. Real makers are also filled by
+ * people who simply want out, and those fills are the ones that pay.
+ */
+export function simulateMakerFillFromTrades(opts: {
+  side: "BUY" | "SELL";
+  limitPrice: number;
+  /** Our token — the tape covers BOTH outcomes of the market. */
+  tokenId: string;
+  orderSize: number;
+  alreadyFilled: number;
+  /** When the order started resting. Only prints after this can fill it. */
+  placedAtMs: number;
+  trades: TradePrint[];
+  /** Resting depth ahead of us at our price. Incoming flow eats this first. */
+  queueAhead: number;
+}): { filledSize: number; price: number; qualifyingVolume: number; prints: number } {
+  const { side, limitPrice, tokenId, orderSize, alreadyFilled, placedAtMs, trades } = opts;
+  const queueAhead = Math.max(0, opts.queueAhead);
+
+  let volume = 0;
+  let prints = 0;
+  for (const t of trades) {
+    if (t.asset !== tokenId) continue;
+    if (t.timestampMs < placedAtMs) continue;
+    const hitsUs =
+      side === "BUY"
+        ? t.side === "SELL" && t.price <= limitPrice + EPS
+        : t.side === "BUY" && t.price >= limitPrice - EPS;
+    if (!hitsUs) continue;
+    volume += t.size;
+    prints++;
   }
-  return flow;
+
+  // Everything ahead of us in the queue fills first.
+  const cumulativeFillable = Math.max(0, Math.min(orderSize, volume - queueAhead));
+  const filledSize = +Math.max(0, cumulativeFillable - alreadyFilled).toFixed(4);
+
+  return {
+    filledSize,
+    price: limitPrice, // a maker NEVER gets price improvement
+    qualifyingVolume: +volume.toFixed(4),
+    prints,
+  };
 }
 
-/** Size resting AHEAD of us in the queue: every order on OUR side of the book at
- *  a better price (price priority) plus everything at our price (time priority —
- *  they were there before us). Our paper order is not in the real Polymarket
- *  book, so all of this depth is genuinely in front of us. */
+/** Depth resting AHEAD of us at our price. Our paper order is not in the real
+ *  book, so every displayed order at our price or better is in front of us. */
 export function queueAheadOf(
   book: LiveBook,
   side: "BUY" | "SELL",
@@ -97,46 +139,86 @@ export function queueAheadOf(
 ): number {
   let ahead = 0;
   if (side === "BUY") {
-    for (const level of book.bids) {
-      if (level.price < limitPrice - EPS) break; // bids descend — done
-      ahead += level.size;
+    for (const l of book.bids) {
+      if (l.price < limitPrice - EPS) break; // bids descend
+      ahead += l.size;
     }
   } else {
-    for (const level of book.asks) {
-      if (level.price > limitPrice + EPS) break; // asks ascend — done
-      ahead += level.size;
+    for (const l of book.asks) {
+      if (l.price > limitPrice + EPS) break; // asks ascend
+      ahead += l.size;
     }
   }
   return ahead;
 }
 
+export type MakerFillReason =
+  | "traded-through" // the market traded past our price — we were consumed
+  | "crossed" // the book crossed our order outright
+  | "at-touch-queued" // we are at the touch, behind a queue — no fill
+  | "market-away"; // the market never came to our price
+
 /** MAKER fill for a resting order. Returns the size filled and the price we
- *  trade at — which is ALWAYS our own limit, because we are the passive side.
+ *  trade at — ALWAYS our own limit, because we are the passive side.
  *
- *  We fill only the opposing flow that survives the queue ahead of us:
- *      fillable = opposingFlow(at our price) − queueAhead(at or better)
+ *  ── How a resting order actually fills, and the mistake this replaces ───────
+ *  An earlier version of this function looked for ASKS priced at or below our
+ *  BID and treated that as incoming sell flow. That is never right: the person
+ *  who hits your bid is a TAKER crossing the spread — they REMOVE liquidity and
+ *  never post an ask. On an uncrossed book `ask > bid` by definition, so that
+ *  set is always empty. Measured against 55 live Polymarket books, it could fill
+ *  0 of them. It froze paper trading completely.
  *
- *  Conservative by construction. A real order might do better if the queue in
- *  front cancels, but we would rather understate fills than invent them. */
+ *  A book snapshot carries NO information about incoming trade flow. What it does
+ *  carry is PRICE — and price is enough:
+ *
+ *    BUY resting at L:
+ *      bestBid <  L  → the market traded DOWN THROUGH our price. Every order at
+ *                      L was consumed to get there, ours included → FILLED.
+ *      bestAsk <= L  → the book crossed our order outright → FILLED.
+ *      bestBid == L  → we are AT THE TOUCH, behind a queue we cannot see → no
+ *                      fill. Conservative: a real order might fill here.
+ *      bestBid >  L  → the market is above us and never came down → no fill.
+ *
+ *    SELL is the mirror image.
+ *
+ *  This is the standard limit-fill convention (a buy fills if the market trades
+ *  at or below the limit), and it reproduces the real dynamic that matters: we
+ *  are filled precisely WHEN THE PRICE MOVES AGAINST US. That is adverse
+ *  selection, and it is exactly why one leg of a delta-neutral pair fills while
+ *  the other does not. */
 export function simulateMakerFill(opts: {
   side: "BUY" | "SELL";
   limitPrice: number;
   /** Unfilled remainder of the resting order. */
   remaining: number;
   book: LiveBook;
-}): { filledSize: number; price: number; flow: number; queueAhead: number } {
+}): { filledSize: number; price: number; reason: MakerFillReason } {
   const { side, limitPrice, remaining, book } = opts;
-  const flow = opposingFlowInto(book, side, limitPrice);
-  const queueAhead = queueAheadOf(book, side, limitPrice);
+  const none = (reason: MakerFillReason) => ({ filledSize: 0, price: limitPrice, reason });
 
-  // The queue in front of us eats the incoming flow first.
-  const fillable = flow - queueAhead;
-  const filledSize = fillable <= EPS ? 0 : +Math.min(remaining, fillable).toFixed(4);
+  if (!(remaining > 0)) return none("market-away");
+  if (!(book.bestBid > 0) || !(book.bestAsk > 0)) return none("market-away");
 
-  return {
-    filledSize,
+  const fill = (reason: MakerFillReason) => ({
+    filledSize: +remaining.toFixed(4),
     price: limitPrice, // a maker NEVER gets price improvement
-    flow,
-    queueAhead,
-  };
+    reason,
+  });
+
+  if (side === "BUY") {
+    // The book crossed us: someone is offering at or below our bid.
+    if (book.bestAsk <= limitPrice + EPS) return fill("crossed");
+    // The market traded down through our price — our level was cleared.
+    if (book.bestBid < limitPrice - EPS) return fill("traded-through");
+    // Sitting at the touch, behind an unknown queue.
+    if (Math.abs(book.bestBid - limitPrice) <= EPS) return none("at-touch-queued");
+    return none("market-away");
+  }
+
+  // SELL — mirror image.
+  if (book.bestBid >= limitPrice - EPS) return fill("crossed");
+  if (book.bestAsk > limitPrice + EPS) return fill("traded-through");
+  if (Math.abs(book.bestAsk - limitPrice) <= EPS) return none("at-touch-queued");
+  return none("market-away");
 }

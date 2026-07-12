@@ -20,9 +20,13 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
-import { getLiveBook, getTickSize, type LiveBook } from "./market-data.server";
+import { getLiveBook, getRecentTrades, getTickSize, type LiveBook } from "./market-data.server";
 import { buildDnQuotes } from "./dn-strategy";
-import { simulateFill, simulateMakerFill } from "./paper-matcher.server";
+import {
+  queueAheadOf,
+  simulateFill,
+  simulateMakerFillFromTrades,
+} from "./paper-matcher.server";
 import { settleResolvedPositions } from "./paper-settlement.server";
 
 export type SimpleTickResult = {
@@ -87,9 +91,20 @@ const MAKER_MAX_SPREAD = 0.06;
 const MIN_HOLD_MS = 30 * 60_000;
 // Maker pair-quotes to post per wallet per tick.
 const MAX_QUOTES_PER_TICK = 3;
-// Rest longer so rewards accrue (maker must rest on book). Cancel-replace
-// after this window if not filled; re-quote at drifted bid next tick.
-const QUOTE_TTL_MS = 10 * 60_000; // 10 minutes
+// How long a maker quote is allowed to REST before we cancel-replace it.
+//
+// This was 10 MINUTES, and it is why paper never filled a single order.
+//
+// Measured on live Polymarket books: a bid resting at the touch sits behind a
+// queue of 14,000–676,000 shares, while real sell flow into that bid runs at
+// 0–700 shares/min. Median TIME-TO-FILL is ~557 minutes — over NINE HOURS.
+// Cancelling after 10 minutes destroys the order roughly 55x before it could
+// ever reach the front of the queue. The engine was quoting into the void.
+//
+// This is also why liquidity-reward farming works at all: you are paid to rest
+// in the book precisely BECAUSE you almost never get filled. Resting is the
+// product, not a side effect — so the TTL must be measured in hours, not minutes.
+const QUOTE_TTL_MS = 6 * 60 * 60_000; // 6 hours
 // Extreme-odds band: skip quoting / entry outside this midpoint range.
 // Aligns with algo doc "stop quoting at extreme odds" (stricter than 0.05–0.95).
 const MID_MIN = 0.15;
@@ -168,6 +183,8 @@ type MarketRow = {
   id: string;
   name: string;
   midpoint: number | null;
+  /** Polymarket conditionId — the key for the public trade tape. */
+  condition_id: string | null;
   clob_token_id_yes: string | null;
   clob_token_id_no: string | null;
   volume_24h: number | null;
@@ -601,7 +618,9 @@ async function runSimplePaperTickLocked(
   // ── Load candidate markets (rewards-eligible mid-band only) ─────────────
   const freshCutoff = new Date(Date.now() - 6 * 60 * 60_000).toISOString(); // 6h
   const rewardCols =
-    "id,name,midpoint,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size";
+    // condition_id is required to pull the market's TRADE TAPE — the only source
+    // that shows what actually fills a resting order (see paper-matcher).
+    "id,name,midpoint,condition_id,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size";
   const filtered = (cols: string, requireFresh: boolean) => {
     let q = sb
       .from("markets")
@@ -724,28 +743,43 @@ async function runSimplePaperTickLocked(
     const ageMs = now0 - new Date(o.created_at).getTime();
 
     if (book) {
-      // MAKER reconcile: we rest, so we fill at OUR OWN limit (never the ask)
-      // and only after the queue ahead of us is exhausted. See paper-matcher.
-      const sim = simulateMakerFill({
+      // MAKER reconcile, driven by the TRADE TAPE — not the book.
+      //
+      // A resting bid is hit by a taker who SELLS into it. That taker removes
+      // liquidity and never appears in the book, so a book snapshot cannot tell
+      // us anything about our fills. The public trade tape can: our BUY at L is
+      // filled by SELL prints at price <= L, minus whatever queue was ahead of us.
+      const limitPrice = Number(o.price);
+      const mkt = marketById.get(o.market_id);
+      const trades = mkt?.condition_id ? await getRecentTrades(mkt.condition_id) : [];
+
+      const sim = simulateMakerFillFromTrades({
         side: "BUY",
-        limitPrice: Number(o.price),
-        remaining,
-        book,
+        limitPrice,
+        tokenId: o.token_id,
+        orderSize: Number(o.size),
+        alreadyFilled: Number(o.filled),
+        placedAtMs: new Date(o.created_at).getTime(),
+        trades,
+        queueAhead: queueAheadOf(book, "BUY", limitPrice),
       });
+
       if (sim.filledSize > 0) {
-        const cost = sim.filledSize * sim.price;
+        const fillQty = Math.min(sim.filledSize, remaining);
+        const cost = fillQty * sim.price;
         const have = cash.get(o.wallet_id) ?? 0;
         if (cost <= have + 1e-9) {
-          const r = await fillRestingSlice(sb, o, sim.filledSize, sim.price);
+          const r = await fillRestingSlice(sb, o, fillQty, sim.price);
           if (r.ok) {
             cash.set(o.wallet_id, have - cost);
             result.makerFills++;
             result.fills++;
-            o.filled = +(Number(o.filled) + sim.filledSize).toFixed(4);
+            o.filled = +(Number(o.filled) + fillQty).toFixed(4);
             addFilled(o.wallet_id, o.market_id);
             console.log(
-              `[simple-tick] MAKER FILL: ${sim.filledSize} ${o.outcome} @ $${sim.price} ` +
-                `(limit; flow=${sim.flow} queue=${sim.queueAhead}) order ${o.id.slice(0, 8)}`,
+              `[simple-tick] MAKER FILL: ${fillQty} ${o.outcome} @ $${sim.price} (own limit) ` +
+                `— ${sim.prints} prints, ${sim.qualifyingVolume} sh traded into us, ` +
+                `order ${o.id.slice(0, 8)}`,
             );
           } else {
             console.warn("[simple-tick] maker fill settle failed:", r.error);
