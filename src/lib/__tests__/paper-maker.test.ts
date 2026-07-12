@@ -1,11 +1,20 @@
 // Standalone runner — validates the delta-neutral MAKER machinery that the
-// paper tick relies on: (1) simulateFill's CONSERVATIVE strictCross model — a
-// resting BUY fills ONLY when the ask trades strictly THROUGH its price, never
-// at-touch; and (2) buildDnQuotes' relaxed `maxPairPrice` ceiling that lets tight
-// real books (bids summing to 0.999) qualify at a strict, never-lose profit.
+// paper tick relies on:
+//   (1) simulateMakerFill — a resting order fills at ITS OWN LIMIT (never the
+//       book's price) and only after the queue ahead of it is exhausted;
+//   (2) buildDnQuotes' `maxPairPrice` ceiling, which keeps a set's cost < $1.00.
+//
+// NOTE: an earlier version of this file asserted `vwap < limit` — "through-fill
+// is strictly cheaper than the limit". That test was WRONG, and it locked in the
+// bug it was supposed to catch: it demanded that a maker receive price
+// improvement it can never actually get. A maker is the passive side. A seller
+// crosses the spread and hits our bid AT OUR BID. Booking the ask price instead
+// handed the paper engine free money on every fill, which is a large part of why
+// paper looked like it could never lose.
+//
 // Plain assertion harness — no test framework.
 import { strict as assert } from "node:assert";
-import { simulateFill } from "../paper-matcher.server";
+import { simulateFill, simulateMakerFill } from "../paper-matcher.server";
 import { buildDnQuotes } from "../dn-strategy";
 import type { LiveBook } from "../market-data.server";
 
@@ -30,50 +39,65 @@ function ladder(bids: [number, number][], asks: [number, number][]): LiveBook {
 const tests: { name: string; run: () => void }[] = [];
 const test = (name: string, run: () => void) => tests.push({ name, run });
 
-// ── strictCross maker-fill honesty ──────────────────────────────────────────
+// ── MAKER fill honesty ──────────────────────────────────────────────────────
 
-test("strictCross: resting BUY does NOT fill AT-TOUCH (ask == limit)", () => {
-  // Resting BUY @ 0.025; best ask sits AT 0.025 → queue position unknown, no fill.
-  const book = ladder([[0.024, 500]], [[0.025, 500]]);
-  const r = simulateFill({ side: "BUY", limitPrice: 0.025, size: 100, book, strictCross: true });
-  assert.equal(r.filledSize, 0, "must not fill at-touch under strictCross");
+test("MAKER pays its OWN LIMIT, never the book's better price", () => {
+  // The market trades down into our bid: ask 0.024 < our limit 0.025.
+  // The OLD model booked this at 0.024 — free price improvement a maker never
+  // gets. A seller crossing the spread hits our resting bid AT 0.025.
+  const book = ladder([[0.023, 0]], [[0.024, 80]]);
+  const r = simulateMakerFill({ side: "BUY", limitPrice: 0.025, remaining: 100, book });
+  assert.equal(r.price, 0.025, "maker must pay its own limit, not the ask");
+  assert.ok(r.filledSize > 0, "should fill — sellers are offering below our bid");
 });
 
-test("strictCross: resting BUY does NOT fill when ask is ABOVE limit", () => {
-  // Morocco-style tight book: our bid 0.025, ask 0.026 → market hasn't come to us.
+test("MAKER does NOT fill when the market never comes to us (ask above limit)", () => {
+  // Our bid 0.025, best ask 0.026 → nobody is willing to sell at our price.
   const book = ladder([[0.025, 500]], [[0.026, 500]]);
-  const r = simulateFill({ side: "BUY", limitPrice: 0.025, size: 100, book, strictCross: true });
-  assert.equal(r.filledSize, 0, "no fill until the ask trades strictly through");
+  const r = simulateMakerFill({ side: "BUY", limitPrice: 0.025, remaining: 100, book });
+  assert.equal(r.filledSize, 0, "no fill until someone offers at or below our bid");
 });
 
-test("strictCross: resting BUY FILLS only when ask trades THROUGH (ask < limit)", () => {
-  // The market moved down into our bid: ask 0.024 < our 0.025 → we fill.
-  const book = ladder([[0.023, 500]], [[0.024, 80]]);
-  const r = simulateFill({ side: "BUY", limitPrice: 0.025, size: 100, book, strictCross: true });
-  assert.equal(r.filledSize, 80, "fills the through-priced ask depth");
-  assert.ok(r.vwap <= 0.025 + 1e-9, "maker never pays more than its limit");
-  assert.ok(r.vwap < 0.025, "through-fill is strictly cheaper than the limit");
+test("MAKER waits behind the QUEUE at its own price", () => {
+  // 500 shares already bid at 0.025 — they were there first and fill first.
+  // Only 80 of sell flow arrives, so the queue eats all of it and we get nothing.
+  const book = ladder([[0.025, 500]], [[0.025, 80]]);
+  const r = simulateMakerFill({ side: "BUY", limitPrice: 0.025, remaining: 100, book });
+  assert.equal(r.queueAhead, 500, "all resting bids at our price are ahead of us");
+  assert.equal(r.filledSize, 0, "the queue in front absorbed the entire sell flow");
 });
 
-test("strictCross fill VWAP never exceeds the limit across multiple levels", () => {
-  const book = ladder(
-    [[0.02, 500]],
-    [
-      [0.022, 40],
-      [0.024, 40],
-      [0.03, 999],
-    ],
-  );
-  const r = simulateFill({ side: "BUY", limitPrice: 0.025, size: 100, book, strictCross: true });
-  // Fills 0.022 (40) + 0.024 (40) = 80; 0.030 is above limit → stops.
-  assert.equal(r.filledSize, 80);
-  assert.ok(r.vwap <= 0.025 + 1e-9, `vwap ${r.vwap} exceeded limit`);
+test("MAKER fills only the flow that SURVIVES the queue", () => {
+  // Queue ahead = 30. Sell flow = 100. We get the 70 that is left over.
+  const book = ladder([[0.025, 30]], [[0.025, 100]]);
+  const r = simulateMakerFill({ side: "BUY", limitPrice: 0.025, remaining: 100, book });
+  assert.equal(r.queueAhead, 30);
+  assert.equal(r.filledSize, 70, "fillable = flow(100) − queueAhead(30)");
+  assert.equal(r.price, 0.025, "still at our own limit");
 });
 
-test("non-strict (taker) DOES fill at-touch — contrast baseline", () => {
-  const book = ladder([[0.024, 500]], [[0.025, 60]]);
-  const r = simulateFill({ side: "BUY", limitPrice: 0.025, size: 100, book, strictCross: false });
-  assert.equal(r.filledSize, 60, "taker crosses at-touch");
+test("MAKER fill is capped by the order's own remaining size", () => {
+  // Huge sell flow, empty queue — but we only ever wanted 10 shares.
+  const book = ladder([[0.02, 0]], [[0.024, 5000]]);
+  const r = simulateMakerFill({ side: "BUY", limitPrice: 0.025, remaining: 10, book });
+  assert.equal(r.filledSize, 10, "never fills more than we asked for");
+});
+
+test("MAKER SELL mirrors the model — fills at own limit, behind the queue", () => {
+  // Resting SELL @ 0.60. Buyers bidding 0.61 (above our ask) would lift us, but
+  // 200 shares are already offered at/below 0.60 and fill first.
+  const book = ladder([[0.61, 150]], [[0.60, 200]]);
+  const r = simulateMakerFill({ side: "SELL", limitPrice: 0.6, remaining: 100, book });
+  assert.equal(r.price, 0.6, "maker sells at its own limit, not the higher bid");
+  assert.equal(r.queueAhead, 200, "asks at or below our price are ahead of us");
+  assert.equal(r.filledSize, 0, "queue absorbed the buy flow");
+});
+
+test("TAKER (contrast) DOES pay the book — that is what crossing the spread means", () => {
+  const book = ladder([[0.024, 500]], [[0.022, 60]]);
+  const r = simulateFill({ side: "BUY", limitPrice: 0.025, size: 100, book });
+  assert.equal(r.filledSize, 60, "taker lifts the offer");
+  assert.equal(r.vwap, 0.022, "taker DOES get the book's price — it is the aggressor");
 });
 
 // ── maxPairPrice ceiling on buildDnQuotes ───────────────────────────────────

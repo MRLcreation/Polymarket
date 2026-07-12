@@ -256,3 +256,9 @@ export function ceilToTick(price: number, tick: number): number {
   const max = 1 - tick;
   return +Math.min(Math.max(snapped, min), max).toFixed(6);
 }
+
+// NOTE: the pro-rata reward denominator lives in `reward-engine.ts`
+// (`competingQMin`), which scores the competing book with Polymarket's actual
+// quadratic function rather than a flat depth sum. A raw share count is the wrong
+// denominator: an order sitting at the edge of the reward band contributes far
+// less than one at the midpoint, and only the scored version reflects that.
