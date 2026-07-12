@@ -496,9 +496,6 @@ export async function runLiveTickForWallets(
         cancelled++;
       }
 
-      // Quotes that actually made it onto the book — the only ones that can score.
-      const placedQuotes: Quote[] = [];
-
       for (const q of quotes) {
         const notional = +(q.size * q.price).toFixed(4);
         if (runningExposure + notional > exposureLimit) {
@@ -603,7 +600,29 @@ export async function runLiveTickForWallets(
           walletPlaced = true;
           runningExposure += notional;
           runningBalance -= notional;
-          placedQuotes.push(q);
+          // One farming credit per successful live quote (same ledger path as paper)
+          try {
+            const { accrueFarmingReward } = await import("@/lib/reward-accrual.server");
+            const rate = Number((market as { rewards_daily_rate?: number | null }).rewards_daily_rate ?? 0);
+            await accrueFarmingReward(supabaseAdmin, {
+              walletId: wallet.id,
+              marketId: market.id,
+              externalMarketId: market.id,
+              paper: false,
+              ratePerDay: rate,
+              intervalSec: 30,
+              midpoint: mid,
+              bestBid: book.bestBid ?? Math.max(0.01, mid - halfSpread),
+              bestAsk: book.bestAsk ?? Math.min(0.99, mid + halfSpread),
+              bidSize: q.size,
+              askSize: q.size,
+              rewardsMaxSpread: reward.maxSpread,
+              rewardsMinSize: reward.minSize,
+              mode: effectiveMode === "delta_neutral" ? "delta_neutral" : "directional",
+            });
+          } catch (re) {
+            console.warn("[live-tick] reward accrual:", (re as Error).message);
+          }
           await reconcileLiveOrder({
             supabaseAdmin,
             client: clientWrap.client,
@@ -645,44 +664,6 @@ export async function runLiveTickForWallets(
           ) {
             break;
           }
-        }
-      }
-
-      // ── Score the resting quotes against Polymarket's reward program ────────
-      // ONCE per market, not once per leg. Polymarket scores a maker's whole
-      // book position via Q_min, so accruing per-leg would double-count a DN pair
-      // against a directional quote. Needs BOTH books: the YES book fixes the
-      // adjusted midpoint, and both are needed for the pro-rata denominator.
-      if (placedQuotes.length > 0) {
-        try {
-          const yesQuote = placedQuotes.find((q) => q.outcome === "YES");
-          const noQuote = placedQuotes.find((q) => q.outcome === "NO");
-          const noBookRes = noId ? await getLiveBook(noId) : null;
-          if (yesQuote && noQuote && noBookRes?.ok && noBookRes.data) {
-            const { accrueFarmingReward } = await import("@/lib/reward-accrual.server");
-            const rate = Number(
-              (market as { rewards_daily_rate?: number | null }).rewards_daily_rate ?? 0,
-            );
-            await accrueFarmingReward(supabaseAdmin, {
-              walletId: wallet.id,
-              marketId: market.id,
-              externalMarketId: market.id,
-              paper: false,
-              ratePerDay: rate,
-              intervalSec: 30,
-              yesPrice: yesQuote.price,
-              noPrice: noQuote.price,
-              // Q_min is min(Q_one, Q_two) — the pair scores on its weaker leg.
-              size: Math.min(yesQuote.size, noQuote.size),
-              bookYes: book,
-              bookNo: noBookRes.data,
-              rewardsMaxSpread: reward.maxSpread,
-              rewardsMinSize: reward.minSize,
-              mode: effectiveMode === "delta_neutral" ? "delta_neutral" : "directional",
-            });
-          }
-        } catch (re) {
-          console.warn("[live-tick] reward accrual:", (re as Error).message);
         }
       }
 

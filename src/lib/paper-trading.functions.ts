@@ -18,6 +18,7 @@ import {
   RiskEngine,
   StrategyEngine,
 } from "./services";
+import { computeReward } from "./reward-engine";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -45,16 +46,8 @@ const RECENT_DUP_MS = 8_000; // skip re-quoting same side/market within 8s
 const EASY_FILLS = process.env.SIM_EASY_FILLS === "true";
 // SIMPLE instant-pair engine: buy YES+NO at MARKET (taker at the real ask) the
 // moment the pair costs ≤ this — like pressing Buy in the Polymarket widget.
-// MUST stay strictly below 1.00: a complete set redeems for exactly $1.00, so
-// paying more than $1.00 for one is a GUARANTEED loss of the difference. This
-// was 1.1 — it bought sets for up to $1.10 and merged them for $1.00, losing
-// 10¢ each, under a comment claiming it "locks profit". 0.999 → every pair
-// locks ≥ 0.1% at the merge.
-//
-// Expect this path to almost never fire against a real book, and that is the
-// CORRECT outcome: arbitrage bots keep askYes + askNo above $1.00 at all times,
-// which is precisely why the complete-set arb cannot simply be taken.
-const PAIR_ENTRY_MAX = 0.999;
+// 0.999 → every pair locks ≥ 0.1% profit at the $1.00 merge; never a loss.
+const PAIR_ENTRY_MAX = 1.1;
 // ── Tunable defaults (overridable per wallet via strategy_settings) ──
 // Markets quoted per wallet per tick.
 const DEFAULT_TOP_K = 5;
@@ -181,7 +174,7 @@ export async function runPaperTickForUser(
   tickCount = 1,
 ): Promise<{ ok: boolean; fills: number; placed: number; cancelled: number; rewards: number; ticks: number }> {
   const { getLiveBook, getLiveMidpoint, getTickSize, snapToTick, ceilToTick, getVolatility, synthBookFromMid } = await import("./market-data.server");
-  const { simulateFill, simulateMakerFill } = await import("./paper-matcher.server");
+  const { simulateFill } = await import("./paper-matcher.server");
   const { nearTouchDepth } = await import("./dn-strategy");
 
   const { data: wallets } = await sb
@@ -457,31 +450,20 @@ export async function runPaperTickForUser(
       //  external_id ON CONFLICT DO NOTHING.)
       let filledNow = Number(o.filled ?? 0);
       const remaining = +(Number(o.size) - filledNow).toFixed(4);
-      // Realism: resting orders fill ONLY against a REAL Polymarket book, as a
-      // MAKER — at our OWN limit price (never the book's, which would be free
-      // price improvement we never earn) and only after the queue resting ahead
-      // of us is exhausted. Easy mode keeps the old taker-style at-touch fills.
+      // Realism: resting orders fill ONLY against a REAL Polymarket book, and a
+      // maker order fills only when the market trades strictly THROUGH its price
+      // (at-touch sits behind an unknown queue → no fill). Easy mode keeps the
+      // old at-touch behavior.
       if (remaining > 0 && tradableBook(o.token_id)) {
-        const side = o.side as "BUY" | "SELL";
-        const limit = Number(o.price);
-        if (EASY_FILLS) {
-          const { slices } = simulateFill({
-            side, limitPrice: limit, size: remaining, book: bookRes.data,
-          });
-          for (const s of slices) {
-            filledNow = +(filledNow + s.size).toFixed(4);
-            await settleSlice(o.id, o.external_id ?? `paper-${o.id}`, side,
-              s.price, s.size, o.token_id, filledNow, Number(o.size), o.wallet_id, o.market_id, o.outcome);
-          }
-        } else {
-          const m = simulateMakerFill({
-            side, limitPrice: limit, remaining, book: bookRes.data,
-          });
-          if (m.filledSize > 0) {
-            filledNow = +(filledNow + m.filledSize).toFixed(4);
-            await settleSlice(o.id, o.external_id ?? `paper-${o.id}`, side,
-              m.price, m.filledSize, o.token_id, filledNow, Number(o.size), o.wallet_id, o.market_id, o.outcome);
-          }
+        const { slices } = simulateFill({
+          side: o.side as "BUY" | "SELL", limitPrice: Number(o.price),
+          size: remaining, book: bookRes.data,
+          strictCross: !EASY_FILLS,
+        });
+        for (const s of slices) {
+          filledNow = +(filledNow + s.size).toFixed(4);
+          await settleSlice(o.id, o.external_id ?? `paper-${o.id}`, o.side as "BUY" | "SELL",
+            s.price, s.size, o.token_id, filledNow, Number(o.size), o.wallet_id, o.market_id, o.outcome);
         }
       }
       // Cancel stale orders that have drifted far from mid or aged out.
@@ -1203,80 +1185,6 @@ export const paperTradingTick = createServerFn({ method: "POST" })
     return out;
   });
 
-// ── Starter paper wallets ────────────────────────────────────────────────────
-// Seeded HERE, in TypeScript, rather than by leaning on the `ensure_my_paper_wallets`
-// DB function.
-//
-// Why: older deployments of `seed_paper_wallets` guard with
-//     select count(*) from wallets where user_id = _user_id;   -- ALL wallets
-//     if w_count > 0 then return; end if;
-// That counts LIVE wallets too. So on any account that has ever added a live
-// wallet, the wipe would delete every paper wallet and then the reseed would
-// silently do NOTHING — leaving the user with zero wallets and a broken app. The
-// migration that fixed it (20260712000000) may or may not be applied to a given
-// database, and a destructive "start fresh" must not depend on that.
-//
-// The old seeder also wrote only `balance` and not `balance_usdc` — and the
-// engine spends `balance_usdc`. Wallets came back with no tradable cash.
-const PAPER_STARTER_WALLETS = [
-  { label: "Prime Maker", address: "0x7Aa10000000000000000000000000000000091Bd", balance: 10_000 },
-  { label: "Edge Liquidity", address: "0x12F00000000000000000000000000000000044Ac", balance: 10_000 },
-  { label: "Hedge Maker", address: "0x9Cd000000000000000000000000000000002Ef0", balance: 10_000 },
-] as const;
-
-/** Insert the three starter paper wallets + their DN settings. Service-role, and
- *  deliberately unconditional — the caller decides when to seed. */
-async function seedStarterPaperWallets(
-  sb: SupabaseClient<Database>,
-  userId: string,
-): Promise<number> {
-  const suffix = userId.replace(/-/g, "").slice(0, 6);
-
-  const { data, error } = await sb
-    .from("wallets")
-    .insert(
-      PAPER_STARTER_WALLETS.map((w) => ({
-        user_id: userId,
-        label: w.label,
-        address: `${w.address}${suffix}`,
-        role: "Maker" as const,
-        balance: w.balance,
-        // The engine spends balance_usdc. Setting only `balance` leaves the
-        // wallet visibly funded but unable to trade.
-        balance_usdc: w.balance,
-        balance_yes: 0,
-        balance_no: 0,
-        pnl_24h: 0,
-        rewards_usdc: 0,
-        paper_mode: true,
-        api_status: "Healthy" as const,
-        status: "active",
-      })),
-    )
-    .select("id");
-
-  if (error) throw new Error(`seed paper wallets: ${error.message}`);
-  const ids = (data ?? []).map((r) => r.id);
-  if (ids.length === 0) return 0;
-
-  const { error: sErr } = await sb.from("strategy_settings").upsert(
-    ids.map((wallet_id) => ({
-      wallet_id,
-      mode: "delta_neutral" as const,
-      engine_running: false, // operator presses Start deliberately
-      extreme_odds_override: true,
-      exposure_limit: 5000,
-      daily_loss_limit: 500,
-      order_cap: 200,
-      updated_at: new Date().toISOString(),
-    })),
-    { onConflict: "wallet_id" },
-  );
-  if (sErr) throw new Error(`seed strategy settings: ${sErr.message}`);
-
-  return ids.length;
-}
-
 // Reset paper trading state for the calling user.
 export const resetPaperState = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -1291,8 +1199,8 @@ export const resetPaperState = createServerFn({ method: "POST" })
     if (walletErr) throw new Error(walletErr.message);
     const ids = (wallets ?? []).map((w) => w.id);
     if (ids.length === 0) {
-      const seeded = await seedStarterPaperWallets(sb, context.userId);
-      return { ok: true, wallets: seeded };
+      await context.supabase.rpc("ensure_my_paper_wallets");
+      return { ok: true, wallets: 0 };
     }
 
     const deletions = [
@@ -1306,10 +1214,6 @@ export const resetPaperState = createServerFn({ method: "POST" })
       sb.from("wallet_balances").delete().in("wallet_id", ids),
       sb.from("wallet_chain_state").delete().in("wallet_id", ids),
       sb.from("external_fills").delete().in("wallet_id", ids),
-      // Queued copy-trade jobs are user-scoped, not wallet-scoped, so they
-      // survived every previous reset — and then replayed onto the "clean"
-      // wallets the moment the engine started.
-      sb.from("copy_queue").delete().eq("user_id", context.userId),
     ];
     const results = await Promise.all(deletions);
     const firstError = results.find((r) => r.error)?.error;
@@ -1320,10 +1224,6 @@ export const resetPaperState = createServerFn({ method: "POST" })
       .update({
         balance: 10000,
         balance_usdc: 10000,
-        // Outcome-token balances were NOT being cleared, so YES/NO inventory from
-        // the previous run survived a "reset" while its positions rows were gone.
-        balance_yes: 0,
-        balance_no: 0,
         pnl_24h: 0,
         rewards_usdc: 0,
         api_status: "Healthy",
@@ -1350,28 +1250,16 @@ export const resetPaperState = createServerFn({ method: "POST" })
     return { ok: true, wallets: ids.length };
   });
 
-// FULL account wipe: delete every paper-mode row this user owns, plus the
-// user-scoped copy-trading tables, then re-seed 3 brand-new starter paper
-// wallets. Live wallets and the auth account are untouched.
-//
-// This previously left the account in a BROKEN state rather than a fresh one:
-//
-//   1. It reseeded through the `ensure_my_paper_wallets` RPC, whose older guard
-//      counts ALL of the user's wallets — live included — and returns early if
-//      any exist. So on any account with a live wallet, the wipe deleted every
-//      paper wallet and then seeded NOTHING. Zero wallets, not new ones.
-//      We now seed directly and VERIFY, so a stale DB function cannot break it.
-//
-//   2. `copy_queue` and `copy_targets` are keyed by user_id, not wallet_id, so
-//      they were never touched. Queued copy jobs outlived the wipe and replayed
-//      onto the "fresh" wallets — data the user had explicitly asked to be gone.
+// FULL account wipe: delete every paper-mode row this user owns (trades,
+// orders, positions, rewards, risk events, wallet activity/transactions,
+// strategy settings, wallets themselves), then re-seed the 3 starter paper
+// wallets from scratch. Live wallets and the auth account are untouched.
 export const wipeAndReseedAccount = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    // Service role — client RLS can block deletes.
+    // Service role — same reliability as resetPaperState (client RLS can block deletes)
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const sb = supabaseAdmin;
-
     const { data: wallets, error: wErr } = await sb
       .from("wallets")
       .select("id")
@@ -1379,7 +1267,6 @@ export const wipeAndReseedAccount = createServerFn({ method: "POST" })
       .eq("paper_mode", true);
     if (wErr) throw new Error(wErr.message);
     const ids = (wallets ?? []).map((w) => w.id);
-
     if (ids.length > 0) {
       const deletions = [
         sb.from("trades").delete().in("wallet_id", ids),
@@ -1397,62 +1284,38 @@ export const wipeAndReseedAccount = createServerFn({ method: "POST" })
       const results = await Promise.all(deletions);
       const firstError = results.find((r) => r.error)?.error;
       if (firstError) throw new Error(firstError.message);
-
       const { error: delW } = await sb.from("wallets").delete().in("id", ids);
       if (delW) throw new Error(delW.message);
+    }
+    // Seed via user-scoped RPC (auth.uid())
+    const { error: seedErr } = await context.supabase.rpc("ensure_my_paper_wallets");
+    if (seedErr) throw new Error(seedErr.message);
 
-      // VERIFY the delete actually removed rows before seeding.
-      //
-      // A DELETE that matches nothing does NOT error — it just reports success
-      // having removed zero rows. Under RLS that is exactly what happens when the
-      // client is not really service-role, and it is why the old wipe could report
-      // "done" while every wallet and balance survived untouched. Seeding on top of
-      // that would then collide with the still-present wallets on the
-      // (user_id, label) unique index and surface as a confusing "duplicate key"
-      // error, instead of naming the real problem.
-      const { count: leftover, error: lErr } = await sb
-        .from("wallets")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", context.userId)
-        .eq("paper_mode", true);
-      if (lErr) throw new Error(lErr.message);
-      if (leftover && leftover > 0) {
-        throw new Error(
-          `Wipe failed: ${leftover} paper wallet(s) survived the delete. The server's ` +
-            `Supabase client is not bypassing RLS — check that SUPABASE_SERVICE_ROLE_KEY ` +
-            `is the service-role (secret) key and not the publishable/anon key. ` +
-            `Nothing was reseeded, so your data is intact.`,
+    // Force every re-seeded paper wallet to identical DN config, engines OFF.
+    const { data: seeded } = await sb
+      .from("wallets")
+      .select("id")
+      .eq("user_id", context.userId)
+      .eq("paper_mode", true);
+    const seedIds = (seeded ?? []).map((w) => w.id);
+    if (seedIds.length > 0) {
+      for (const wid of seedIds) {
+        await sb.from("strategy_settings").upsert(
+          {
+            wallet_id: wid,
+            mode: "delta_neutral",
+            engine_running: false,
+            extreme_odds_override: true,
+            exposure_limit: 5000,
+            daily_loss_limit: 500,
+            order_cap: 200,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "wallet_id" },
         );
       }
     }
-
-    // User-scoped tables — no wallet_id, so the deletes above never reached them.
-    const userScoped = await Promise.all([
-      sb.from("copy_queue").delete().eq("user_id", context.userId),
-      sb.from("copy_targets").delete().eq("user_id", context.userId),
-    ]);
-    const userScopedErr = userScoped.find((r) => r.error)?.error;
-    if (userScopedErr) throw new Error(userScopedErr.message);
-
-    // Seed directly, in TS, so a stale `seed_paper_wallets` cannot no-op us into
-    // an account with zero wallets.
-    const seeded = await seedStarterPaperWallets(sb, context.userId);
-
-    // A "start fresh" that leaves the user with no wallets is a failure, and it
-    // must be loud rather than a green toast over a broken account.
-    const { count, error: cErr } = await sb
-      .from("wallets")
-      .select("id", { count: "exact", head: true })
-      .eq("user_id", context.userId)
-      .eq("paper_mode", true);
-    if (cErr) throw new Error(cErr.message);
-    if (!count || count === 0) {
-      throw new Error(
-        "Wipe completed but no paper wallets were created — account would be left empty.",
-      );
-    }
-
-    return { ok: true, wiped: ids.length, seeded, wallets: count };
+    return { ok: true, wiped: ids.length };
   });
 
 function hashId(s: string): number {

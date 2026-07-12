@@ -52,6 +52,18 @@ export const registerDirect = createServerFn({ method: "POST" })
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
+    // Fail fast if schema not migrated (empty new Supabase project)
+    {
+      const { error: probeErr } = await supabaseAdmin.from("profiles").select("id").limit(1);
+      if (probeErr && /schema cache|does not exist|PGRST205|Could not find the table/i.test(probeErr.message)) {
+        throw new Error(
+          "Database is empty — tables not migrated yet. " +
+            "Run scripts/POLYBOOT_FULL_MIGRATION_BUNDLE.sql in Supabase SQL Editor " +
+            "(or: set DB_PASSWORD and run node scripts/bootstrap-new-db.mjs), then try Sign up again.",
+        );
+      }
+    }
+
     const { data: created, error } = await supabaseAdmin.auth.admin.createUser({
       email,
       password: data.password,
@@ -60,6 +72,25 @@ export const registerDirect = createServerFn({ method: "POST" })
     });
 
     if (!error && created?.user) {
+      // Ensure profile + paper wallets even if DB trigger is missing/broken
+      try {
+        await supabaseAdmin.from("profiles").upsert({
+          id: created.user.id,
+          email,
+          display_name: displayName,
+        });
+      } catch {
+        /* optional */
+      }
+      try {
+        await supabaseAdmin.rpc("seed_paper_wallets", { _user_id: created.user.id });
+      } catch {
+        try {
+          await supabaseAdmin.rpc("ensure_my_paper_wallets");
+        } catch {
+          /* optional until schema ready */
+        }
+      }
       return { ok: true as const, userId: created.user.id, existing: false };
     }
 

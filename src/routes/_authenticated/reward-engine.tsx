@@ -48,12 +48,11 @@ import {
   listRecentCancelledOrders,
 } from "@/lib/reward-engine.functions";
 import {
-  scoreTwoSidedQuote,
+  computeReward,
   shouldRebalance,
   suggestQuotes,
-  MIN_DAILY_PAYOUT_USD,
+  type EngineMode,
 } from "@/lib/reward-engine";
-type EngineMode = "delta_neutral" | "directional";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { ModeBadge, useTradingMode } from "@/hooks/use-trading-mode";
@@ -272,7 +271,7 @@ function RewardEnginePage() {
     () =>
       tick
         ? suggestQuotes(tick.p, halfSpread)
-        : { bid: 0.5, ask: 0.5, twoSidedRequired: false },
+        : { bid: 0.5, ask: 0.5, forceTwoSided: false },
     [tick, halfSpread],
   );
 
@@ -285,24 +284,26 @@ function RewardEnginePage() {
     }
   }, [tick, halfSpread]);
 
-  // In the tails Polymarket requires two-sided liquidity, and Q_min = min(Q_one,
-  // Q_two) — so a lopsided book is scored on its weaker leg and the extra size on
-  // the heavy leg earns exactly nothing. Quote both sides equally.
-  const effectiveQBid = quotes.twoSidedRequired ? Math.min(qBid, qAsk) : qBid;
-  const effectiveQAsk = quotes.twoSidedRequired ? Math.min(qBid, qAsk) : qAsk;
+  const effectiveQBid = quotes.forceTwoSided ? Math.min(qBid, qAsk) : qBid;
+  const effectiveQAsk = quotes.forceTwoSided ? Math.min(qBid, qAsk) : qAsk;
+  const effectiveW = quotes.forceTwoSided ? 0.5 : w;
 
   const breakdown = useMemo(() => {
     if (!tick) return null;
-    return scoreTwoSidedQuote({
-      midpoint: tick.p,
-      bidPrice: quotes.bid,
-      askPrice: quotes.ask,
-      bidSize: effectiveQBid,
-      askSize: effectiveQAsk,
-      maxSpread: sMax,
-      minSize: qMin,
+    return computeReward({
+      p: tick.p,
+      b: quotes.bid,
+      a: quotes.ask,
+      q_b: effectiveQBid,
+      q_a: effectiveQAsk,
+      w: effectiveW,
+      s_max: sMax,
+      q_min: qMin,
+      mode,
+      lambda_dir: lambdaDir,
+      sigma: sigmaRef.current,
     });
-  }, [tick, quotes, effectiveQBid, effectiveQAsk, sMax, qMin]);
+  }, [tick, quotes, effectiveQBid, effectiveQAsk, effectiveW, sMax, qMin, mode, lambdaDir]);
 
   useEffect(() => {
     if (!tick || !breakdown) return;
@@ -311,9 +312,9 @@ function RewardEnginePage() {
         ...h,
         {
           t: new Date(tick.t).toLocaleTimeString(),
-          R: Math.round(breakdown.qMin * 10000) / 10000,
+          R: Math.round(breakdown.R * 10000) / 10000,
           p: tick.p,
-          objective: Math.round(breakdown.qMin * 10000) / 10000,
+          objective: Math.round(breakdown.objective * 10000) / 10000,
         },
       ];
       return next.slice(-60);
@@ -324,22 +325,20 @@ function RewardEnginePage() {
     if (!persisting || !tick || !breakdown || !walletId || !marketId) return;
     if (Date.now() - lastSaveRef.current < 5000) return;
     lastSaveRef.current = Date.now();
-    // Legacy `rewards` columns now carry the official spec's terms — same mapping
-    // as reward-accrual.server.ts, so both writers stay consistent.
     persistTick({
       data: {
         wallet_id: walletId,
         external_market_id: marketId,
-        spread_score: breakdown.qOne,
-        size_score: breakdown.qTwo,
-        mid_score: breakdown.qMin,
-        inv_score: breakdown.share ?? 0,
-        lambda: 1,
-        total: breakdown.qMin,
-        objective: breakdown.qMin,
-        loss: 0,
+        spread_score: breakdown.S,
+        size_score: breakdown.Q,
+        mid_score: breakdown.M,
+        inv_score: breakdown.I,
+        lambda: breakdown.lambda,
+        total: breakdown.R,
+        objective: breakdown.objective,
+        loss: breakdown.L,
         midpoint: tick.p,
-        mode,
+        mode: breakdown.effectiveMode,
         paper: !!selectedWallet?.paper_mode,
       },
     })
@@ -352,14 +351,10 @@ function RewardEnginePage() {
         toast.error(`Persist failed: ${(e as Error).message ?? e}`);
         setPersisting(false);
       });
-  }, [tick, breakdown, persisting, walletId, marketId, selectedWallet, mode, persistTick, queryClient]);
+  }, [tick, breakdown, persisting, walletId, marketId, selectedWallet, persistTick, queryClient]);
 
   const midError = !tick && !!marketId;
-  // Quote quality = the average order-position score of the two legs (0..1).
-  // Q_min is size-weighted and unbounded, so it is NOT a percentage.
-  const scorePct = breakdown
-    ? Math.round(Math.min(100, Math.max(0, ((breakdown.sBid + breakdown.sAsk) / 2) * 100)))
-    : null;
+  const scorePct = breakdown ? Math.round(Math.min(100, Math.max(0, breakdown.R * 100))) : null;
 
   return (
     <div className="space-y-3 sm:space-y-4 min-w-0 pb-6 max-w-full overflow-x-hidden">
@@ -599,19 +594,31 @@ function RewardEnginePage() {
               icon={Target}
             />
             <BigStat
-              label="Q_min"
-              value={breakdown ? breakdown.qMin.toFixed(2) : "—"}
-              hint={breakdown ? `Q₁ ${breakdown.qOne.toFixed(1)} · Q₂ ${breakdown.qTwo.toFixed(1)}` : "Waiting…"}
+              label="Reward R"
+              value={breakdown ? breakdown.R.toFixed(4) : "—"}
+              hint={
+                breakdown
+                  ? `${breakdown.effectiveMode === "delta_neutral" ? "Balanced" : "Directional"}${
+                      breakdown.extremeOverride ? " · extreme" : ""
+                    }`
+                  : "Waiting…"
+              }
               icon={Gift}
               tone="success"
               accent={scorePct != null ? `${scorePct}%` : undefined}
             />
             <BigStat
-              label="Quote quality"
-              value={breakdown ? `${scorePct}%` : "—"}
-              hint="Avg order score S = ((v−s)/v)²"
+              label="Net score"
+              value={breakdown ? breakdown.objective.toFixed(4) : "—"}
+              hint="Reward minus risk (R − L)"
               icon={TrendingUp}
-              tone={breakdown?.eligible ? "success" : "danger"}
+              tone={
+                breakdown
+                  ? breakdown.objective >= 0
+                    ? "success"
+                    : "danger"
+                  : undefined
+              }
             />
             <BigStat
               label="Your quote"
@@ -622,67 +629,51 @@ function RewardEnginePage() {
               }
               hint={
                 breakdown
-                  ? `${((breakdown.midpoint - quotes.bid) * 100).toFixed(2)}¢ from mid`
+                  ? `Spread ${(breakdown.s * 100).toFixed(2)}¢`
                   : "Set half-spread below"
               }
               icon={Activity}
             />
           </div>
 
-          {breakdown?.twoSidedRequired && (
+          {breakdown?.extremeOverride && (
             <div className="rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-3 text-sm text-warning">
               <strong className="font-display">Extreme odds</strong> — mid is outside 10¢–90¢.
-              Polymarket requires two-sided liquidity here: Q_min = min(Q₁, Q₂), so a one-sided
-              book scores exactly <strong>zero</strong>. Quote both sides with equal size.
+              Scoring forces a balanced 50/50 two-sided book (equal bid & ask size).
             </div>
           )}
           {breakdown && !breakdown.eligible && (
             <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-3 text-sm text-destructive">
-              <strong className="font-display">Score is 0</strong> — these quotes earn nothing:
+              <strong className="font-display">Score forced to 0</strong> — quotes are not
+              reward-compliant:
               <ul className="mt-1.5 list-disc pl-5 text-xs space-y-0.5">
                 {breakdown.violations.map((v, i) => (
                   <li key={i}>{v}</li>
                 ))}
               </ul>
               <p className="mt-2 text-[11px] opacity-90">
-                Orders must sit inside the max spread and meet the market's min size.
+                Widen max spread, raise sizes, or tighten half-spread until eligible.
               </p>
             </div>
           )}
 
-          {/* Official Polymarket scoring — docs.polymarket.com/market-makers/liquidity-rewards */}
+          {/* Component bars — plain language */}
           {breakdown && (
             <div className="rounded-xl border border-border/45 bg-background/30 p-3 sm:p-3.5">
               <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2.5">
-                Polymarket scoring · S(v,s) = ((v−s)/v)² × size
+                Score parts (each 0–1, then multiplied)
               </div>
               <div className="space-y-2">
-                <ScoreBar
-                  label="Bid leg score"
-                  short="S"
-                  value={breakdown.sBid}
-                  tip="Quadratic decay with distance from the midpoint — zero past max spread"
-                />
-                <ScoreBar
-                  label="Ask leg score"
-                  short="S"
-                  value={breakdown.sAsk}
-                  tip="Quadratic decay with distance from the midpoint — zero past max spread"
-                />
+                <ScoreBar label="Spread quality" short="S" value={breakdown.S} tip="Tighter quotes score higher" />
+                <ScoreBar label="Size quality" short="Q" value={breakdown.Q} tip="Bigger size (vs min) scores higher" />
+                <ScoreBar label="Near mid" short="M" value={breakdown.M} tip="Quotes closer to mid score higher" />
+                <ScoreBar label="Inventory balance" short="I" value={breakdown.I} tip="50/50 YES weight is best for farming" />
                 <div className="flex items-center justify-between gap-3 pt-1 border-t border-border/40 text-xs">
                   <span className="text-muted-foreground">
-                    Q₁ = bids(YES) + asks(NO) · Q₂ = asks(YES) + bids(NO)
+                    Mode boost (λ) · vol σ≈{sigmaRef.current.toFixed(4)}
                   </span>
                   <span className="font-num tabular-nums font-semibold">
-                    Q_min {breakdown.qMin.toFixed(2)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-3 text-xs">
-                  <span className="text-muted-foreground">
-                    Paid pro-rata; a day under ${MIN_DAILY_PAYOUT_USD} pays nothing
-                  </span>
-                  <span className="font-num tabular-nums font-semibold">
-                    {breakdown.share != null ? `${(breakdown.share * 100).toFixed(3)}%` : "—"}
+                    {breakdown.lambda.toFixed(2)}×
                   </span>
                 </div>
               </div>
@@ -805,7 +796,7 @@ function RewardEnginePage() {
                   : "selected wallet"}
               </strong>
               . Effective sizes now: bid {effectiveQBid} / ask {effectiveQAsk}
-              {quotes.twoSidedRequired ? " (forced equal — extreme odds)" : ""}.
+              {quotes.forceTwoSided ? " (forced equal)" : ""}.
             </span>
           </div>
         </div>
