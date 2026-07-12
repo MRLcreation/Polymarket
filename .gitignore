@@ -16,6 +16,18 @@ dist-ssr
 .nitro
 *.local
 
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+!.env.own-supabase.example
+
+# Local artifacts / dumps
+scripts/out/
+*.rar
+*.zip
+.polyboot/
+
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars
