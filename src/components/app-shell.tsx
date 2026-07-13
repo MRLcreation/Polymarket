@@ -247,7 +247,10 @@ function Topbar({ onMenuClick }: { onMenuClick: () => void }) {
   const { isLive } = useTradingMode();
 
   async function signOut() {
-    await queryClient.cancelQueries();
+    // Don't block the click on in-flight queries or a server round-trip: the
+    // old flow awaited cancelQueries + a GLOBAL token revoke before navigating,
+    // so with polling queries active the button could hang for many seconds.
+    void queryClient.cancelQueries();
     queryClient.clear();
     try {
       const { clearAuthSessionCache } = await import("@/routes/_authenticated/route");
@@ -255,7 +258,16 @@ function Topbar({ onMenuClick }: { onMenuClick: () => void }) {
     } catch {
       /* ignore */
     }
-    await supabase.auth.signOut();
+    // scope:"local" clears this browser's session synchronously (no network
+    // dependency); cap it at 3s in case the SDK still stalls, then navigate.
+    try {
+      await Promise.race([
+        supabase.auth.signOut({ scope: "local" }),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
+    } catch {
+      /* proceed to /auth regardless — the local session is gone */
+    }
     navigate({ to: "/auth", replace: true });
   }
 

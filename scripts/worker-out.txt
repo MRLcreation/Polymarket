@@ -1,0 +1,1 @@
+[worker] loop started → http://localhost:8080 · paper=45000ms live=30000ms maint=300000ms

@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import {
   Activity,
   Calendar,
+  Download,
   Filter,
   Gift,
   RefreshCw,
@@ -12,6 +13,7 @@ import {
   Target,
   Zap,
 } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
 import { CustomWalletIcon } from "@/components/icons/wallet-icon";
 import {
   Area,
@@ -237,6 +239,25 @@ function RewardsAuditPage() {
                 )}
               />
               {refreshing || audit.isFetching ? "Refreshing…" : "Refresh"}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-10 rounded-xl gap-1.5"
+              disabled={ticks.length === 0}
+              onClick={() =>
+                downloadCsv(
+                  `rewards-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "")}`,
+                  ["computed_at", "wallet", "market_id", "reward_usd", "objective", "midpoint", "mode", "paper"],
+                  ticks.map((t) => [
+                    t.computed_at, t.wallet_label ?? t.wallet_id, t.external_market_id ?? "",
+                    t.total, t.objective, t.midpoint ?? "", t.mode ?? "", t.paper ? "yes" : "no",
+                  ]),
+                )
+              }
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export CSV
             </Button>
             <Button
               size="sm"

@@ -1,0 +1,48 @@
+{
+  "verdict": "PASS",
+  "note": "pairs=18 open=36",
+  "out": {
+    "midMinConst": true,
+    "midMaxConst": true,
+    "ticks": [
+      {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "ticked": 2,
+          "fills": 0,
+          "placed": 36,
+          "entries": 18,
+          "exits": 0
+        }
+      },
+      {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "ticked": 2,
+          "fills": 0,
+          "placed": 18,
+          "entries": 9,
+          "exits": 0
+        }
+      },
+      {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "ticked": 2,
+          "fills": 0,
+          "placed": 0,
+          "entries": 0,
+          "exits": 0
+        }
+      }
+    ],
+    "openOrders": 36,
+    "pairMarkets": 18,
+    "singleSideMarkets": 0,
+    "extremePriceOrders": 0,
+    "enginesRestoredOff": true
+  }
+}

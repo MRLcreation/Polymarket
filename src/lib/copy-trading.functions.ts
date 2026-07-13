@@ -3,6 +3,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import type { Database } from "@/integrations/supabase/types";
+
+type CopyTargetRow = Database["public"]["Tables"]["copy_targets"]["Row"];
 
 const AddrSchema = z
   .string()
@@ -53,7 +56,7 @@ export const addCopyTarget = createServerFn({ method: "POST" })
     const sizeScale = data.sizeScale ?? 1;
 
     // Prefer full insert (optional columns may exist on newer schemas)
-    let row: Record<string, unknown> | null = null;
+    let row: CopyTargetRow | null = null;
     let error: { message: string } | null = null;
     {
       const full = await context.supabase

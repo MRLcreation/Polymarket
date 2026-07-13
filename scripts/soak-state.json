@@ -1,0 +1,48 @@
+{
+  "startedAt": "2026-07-13T06:53:30.578Z",
+  "project": "nhmxkyucyaticfmqatnp",
+  "userId": "019ad8e5-803f-4e32-84c0-a6d2e0776857",
+  "email": "chainforge.app@gmail.com",
+  "paperTickMs": 5000,
+  "wallets": [
+    {
+      "id": "03ca6385-819f-4875-b6e8-8b1a947c5dc2",
+      "label": "Hedge Maker",
+      "balance_usdc": 10000
+    },
+    {
+      "id": "69ee9e19-e228-43ee-b38f-b35cfb2dd286",
+      "label": "Edge Liquidity",
+      "balance_usdc": 10000
+    },
+    {
+      "id": "91071833-a3f4-4309-a731-5d85e411d9b6",
+      "label": "Prime Maker",
+      "balance_usdc": 10000
+    }
+  ],
+  "settings": [
+    {
+      "wallet_id": "91071833-a3f4-4309-a731-5d85e411d9b6",
+      "mode": "delta_neutral",
+      "engine_running": true,
+      "daily_loss_limit": 500,
+      "exposure_limit": 5000
+    },
+    {
+      "wallet_id": "69ee9e19-e228-43ee-b38f-b35cfb2dd286",
+      "mode": "delta_neutral",
+      "engine_running": true,
+      "daily_loss_limit": 500,
+      "exposure_limit": 5000
+    },
+    {
+      "wallet_id": "03ca6385-819f-4875-b6e8-8b1a947c5dc2",
+      "mode": "delta_neutral",
+      "engine_running": true,
+      "daily_loss_limit": 500,
+      "exposure_limit": 5000
+    }
+  ],
+  "note": "72h soak — engines ON, DN only. Monitor: node scripts/soak-monitor.mjs"
+}

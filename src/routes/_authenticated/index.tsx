@@ -50,6 +50,7 @@ import {
   stopPaperTradingEngines,
 } from "@/lib/live-trading.functions";
 import { cn } from "@/lib/utils";
+import { PAPER_TICK_INTERVAL_SEC } from "@/lib/tick-config";
 import { ModeBadge, useTradingMode } from "@/hooks/use-trading-mode";
 import { usePortfolio, fmtUsd } from "@/hooks/use-portfolio";
 
@@ -1275,7 +1276,7 @@ function BotCommandCard({
                 {running
                   ? autoOn
                     ? isPaper
-                      ? `Autopilot every ${paperAutopilot.intervalSec}s · ${walletCountLabel} engines`
+                      ? `Engine every ${PAPER_TICK_INTERVAL_SEC}s (server) · ${walletCountLabel} engines`
                       : `Autopilot ${liveAutopilot.intervalSec}s · ${liveAutopilot.eligible}/${liveAutopilot.totalLive} ready`
                     : `Engine on · ${walletCountLabel} wallets`
                   : "Bot stopped — press Start to run"}
@@ -1745,8 +1746,8 @@ function OrdersPanel({ mode }: { mode: Mode }) {
       // Paper market tickets fill immediately → status Filled. Include Filled so
       // successful buys appear here (open-only made paper trades look missing).
       const statuses = isPaper
-        ? ["Pending", "Open", "PartiallyFilled", "Filled", "Cancelled"]
-        : ["Pending", "Open", "PartiallyFilled"];
+        ? (["Pending", "Open", "PartiallyFilled", "Filled", "Cancelled"] as const)
+        : (["Pending", "Open", "PartiallyFilled"] as const);
       const { data } = await supabase
         .from("orders")
         .select("id, side, price, size, filled, status, outcome, created_at, paper, markets(name)")

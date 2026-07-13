@@ -13,8 +13,18 @@ begin
   return new;
 end$function$;
 
--- Remove all demo / paper-mode wallets and their child rows (cascades)
-DELETE FROM public.wallets WHERE paper_mode = true;
+-- Remove the ORIGINAL demo wallets and their child rows (cascades).
+-- Scoped to the fixed demo addresses (no per-user suffix) so re-applying the
+-- migration bundle can never wipe real paper wallets again — on 2026-07-13 the
+-- unscoped `WHERE paper_mode = true` version of this statement deleted every
+-- paper wallet (plus trades/rewards) during a bundle re-apply.
+DELETE FROM public.wallets
+ WHERE paper_mode = true
+   AND address IN (
+     '0x7Aa10000000000000000000000000000000091Bd',
+     '0x12F00000000000000000000000000000000044Ac',
+     '0x9Cd000000000000000000000000000000002Ef0'
+   );
 
 -- New wallets default to live (not paper)
 ALTER TABLE public.wallets ALTER COLUMN paper_mode SET DEFAULT false;

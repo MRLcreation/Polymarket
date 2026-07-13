@@ -1,0 +1,356 @@
+{
+  "ok": true,
+  "project": "nhmxkyucyaticfmqatnp",
+  "apiUrl": "https://nhmxkyucyaticfmqatnp.supabase.co",
+  "steps": [
+    {
+      "name": "env url",
+      "pass": true,
+      "msg": "https://nhmxkyucyaticfmqatnp.supabase.co"
+    },
+    {
+      "name": "env service role",
+      "pass": true
+    },
+    {
+      "name": "env publishable",
+      "pass": true
+    },
+    {
+      "name": "env db password",
+      "pass": true
+    },
+    {
+      "name": "pg connect",
+      "pass": true,
+      "msg": "aws-1-ap-south-1.pooler.supabase.com:6543"
+    },
+    {
+      "name": "pg tables >= 18",
+      "pass": true,
+      "msg": "count=20"
+    },
+    {
+      "name": "pg functions >= 15",
+      "pass": true,
+      "msg": "count=18"
+    },
+    {
+      "name": "pg missing tables",
+      "pass": true,
+      "msg": "none"
+    },
+    {
+      "name": "pg missing critical funcs",
+      "pass": true,
+      "msg": "none"
+    },
+    {
+      "name": "pg auth trigger",
+      "pass": true,
+      "msg": "on_auth_user_created"
+    },
+    {
+      "name": "pg view wallet_position_summary",
+      "pass": true
+    },
+    {
+      "name": "pg has data wallets/profiles",
+      "pass": true,
+      "msg": "{\"wallets\":6,\"profiles\":2,\"orders\":30,\"trades\":0,\"markets\":338,\"strategy_settings\":6}"
+    },
+    {
+      "name": "rest profiles",
+      "pass": true,
+      "count": 2
+    },
+    {
+      "name": "rest user_roles",
+      "pass": true,
+      "count": 2
+    },
+    {
+      "name": "rest wallets",
+      "pass": true,
+      "count": 6
+    },
+    {
+      "name": "rest markets",
+      "pass": true,
+      "count": 338
+    },
+    {
+      "name": "rest positions",
+      "pass": true,
+      "count": 0
+    },
+    {
+      "name": "rest orders",
+      "pass": true,
+      "count": 30
+    },
+    {
+      "name": "rest trades",
+      "pass": true,
+      "count": 0
+    },
+    {
+      "name": "rest rewards",
+      "pass": true,
+      "count": 249
+    },
+    {
+      "name": "rest risk_events",
+      "pass": true,
+      "count": 0
+    },
+    {
+      "name": "rest strategy_settings",
+      "pass": true,
+      "count": 6
+    },
+    {
+      "name": "rest system_logs",
+      "pass": true,
+      "count": 0
+    },
+    {
+      "name": "rest wallet_activity",
+      "pass": true,
+      "count": 6
+    },
+    {
+      "name": "rest wallet_balances",
+      "pass": true,
+      "count": 0
+    },
+    {
+      "name": "rest wallet_transactions",
+      "pass": true,
+      "count": 0
+    },
+    {
+      "name": "rest wallet_chain_state",
+      "pass": true,
+      "count": 0
+    },
+    {
+      "name": "rest external_fills",
+      "pass": true,
+      "count": 0
+    },
+    {
+      "name": "rest copy_queue",
+      "pass": true,
+      "count": 0
+    },
+    {
+      "name": "rest copy_targets",
+      "pass": true,
+      "count": 0
+    },
+    {
+      "name": "rest siwe_nonces",
+      "pass": true,
+      "count": 0
+    },
+    {
+      "name": "rest worker_heartbeats",
+      "pass": true,
+      "count": 0
+    },
+    {
+      "name": "login",
+      "pass": true
+    },
+    {
+      "name": "user wallets >= 3",
+      "pass": true,
+      "msg": "Prime Maker=10000; Edge Liquidity=10000; Hedge Maker=10000"
+    },
+    {
+      "name": "settings DN",
+      "pass": true,
+      "msg": "delta_neutral,delta_neutral,delta_neutral"
+    },
+    {
+      "name": "rpc seed_paper_wallets",
+      "pass": true
+    },
+    {
+      "name": "localhost home",
+      "pass": true,
+      "msg": "http=200"
+    },
+    {
+      "name": "localhost auth",
+      "pass": true,
+      "msg": "http=200"
+    }
+  ],
+  "inventory": {
+    "tables": [
+      "copy_queue",
+      "copy_targets",
+      "external_fills",
+      "markets",
+      "orders",
+      "positions",
+      "profiles",
+      "rewards",
+      "risk_events",
+      "siwe_nonces",
+      "strategy_settings",
+      "system_logs",
+      "trades",
+      "user_roles",
+      "wallet_activity",
+      "wallet_balances",
+      "wallet_chain_state",
+      "wallet_transactions",
+      "wallets",
+      "worker_heartbeats"
+    ],
+    "views": [
+      "wallet_position_summary"
+    ],
+    "functions": [
+      "cancel_pending_order",
+      "confirm_wallet_tx",
+      "credit_onchain_deposit",
+      "credit_unclaimed_rewards",
+      "ensure_my_paper_wallets",
+      "ensure_my_profile",
+      "fail_wallet_tx",
+      "fill_trade_and_settle",
+      "get_wallet_secrets",
+      "handle_new_user",
+      "has_role",
+      "log_wallet_change",
+      "mark_positions",
+      "protect_wallet_sensitive_fields",
+      "protect_wallet_sensitive_fields_insert",
+      "protect_wallet_status",
+      "seed_paper_wallets",
+      "set_updated_at"
+    ],
+    "exactCounts": {
+      "wallets": 6,
+      "profiles": 2,
+      "orders": 30,
+      "trades": 0,
+      "markets": 338,
+      "strategy_settings": 6
+    },
+    "rowApprox": [
+      {
+        "table_name": "copy_queue",
+        "approx_rows": 0
+      },
+      {
+        "table_name": "copy_targets",
+        "approx_rows": 0
+      },
+      {
+        "table_name": "external_fills",
+        "approx_rows": 0
+      },
+      {
+        "table_name": "markets",
+        "approx_rows": 338
+      },
+      {
+        "table_name": "orders",
+        "approx_rows": 30
+      },
+      {
+        "table_name": "positions",
+        "approx_rows": 0
+      },
+      {
+        "table_name": "profiles",
+        "approx_rows": 2
+      },
+      {
+        "table_name": "rewards",
+        "approx_rows": 249
+      },
+      {
+        "table_name": "risk_events",
+        "approx_rows": 0
+      },
+      {
+        "table_name": "siwe_nonces",
+        "approx_rows": 0
+      },
+      {
+        "table_name": "strategy_settings",
+        "approx_rows": 6
+      },
+      {
+        "table_name": "system_logs",
+        "approx_rows": 0
+      },
+      {
+        "table_name": "trades",
+        "approx_rows": 0
+      },
+      {
+        "table_name": "user_roles",
+        "approx_rows": 2
+      },
+      {
+        "table_name": "wallet_activity",
+        "approx_rows": 6
+      },
+      {
+        "table_name": "wallet_balances",
+        "approx_rows": 0
+      },
+      {
+        "table_name": "wallet_chain_state",
+        "approx_rows": 0
+      },
+      {
+        "table_name": "wallet_transactions",
+        "approx_rows": 0
+      },
+      {
+        "table_name": "wallets",
+        "approx_rows": 6
+      },
+      {
+        "table_name": "worker_heartbeats",
+        "approx_rows": 0
+      }
+    ],
+    "wallets": [
+      {
+        "id": "91071833-a3f4-4309-a731-5d85e411d9b6",
+        "label": "Prime Maker",
+        "balance_usdc": 10000,
+        "paper_mode": true,
+        "status": "active"
+      },
+      {
+        "id": "69ee9e19-e228-43ee-b38f-b35cfb2dd286",
+        "label": "Edge Liquidity",
+        "balance_usdc": 10000,
+        "paper_mode": true,
+        "status": "active"
+      },
+      {
+        "id": "03ca6385-819f-4875-b6e8-8b1a947c5dc2",
+        "label": "Hedge Maker",
+        "balance_usdc": 10000,
+        "paper_mode": true,
+        "status": "active"
+      }
+    ]
+  },
+  "summary": {
+    "pass": 38,
+    "fail": 0,
+    "total": 38
+  }
+}

@@ -1,0 +1,147 @@
+still the same frontend bug happens all the time
+Ans: It’s just ui bug not showing for eveyone. We ill chekc and fix it.
+We need a documentation, walkthrough, tutorial to be able to test properly
+Ans: We already provided a video if need more details we will provide it.
+Yes, we need a please full documentation, gitbook, that explains every menu, all setting, filters and options. So we understand the tool 100% and know how to use it.
+Why are we “Auto-ticking every 12s” and not 5s for example or even lower?
+Ans: For paper trading we made it 12s but we will make it 5S.
+Why 5s and for example not 1second? Just so we understand it properly.
+Why was the last tick like over 1h ago? 13:30 PM here now and Last tick was 12:23:54
+Ans: Maybe it’s a bug. We didn’t get this issues but don’t worry we will fix asap.
+There were 0 paper trades within the last 12h. Why?
+what does this mean?
+Ans: this is just a test debuger.
+How is this possible?
+Ans: this is just but for paper trading test. We made paper trading for test if we get issues like this we will work on that so that real trade can make smooth and more accurate.
+OK
+This also seems not to work?
+Ans: yes deployed market not cheking condition very normal bug. I will fix it.
+Ok
+Why are there 0 limit oders always? we can save a lot of takers/makers fees with limit orders
+Ans:  according to strategy if it get any order it will pick instantly and after that it will gone zero again.
+So all our orders are MARKET orders with fees? Like how does it work?
+Those wallet filters are not changing anything: can we get one main dashboard with ALL stats together and then filter each wallet?
+Ans: yeaj if want we can do it
+Yes please
+Risk control also has 0 settings tho
+Ans: right now we was focuing on delta neutral mode that’s why risk control also zero but we will make it perfect.
+Okey
+Is copy trading working?
+Ans: No copy trading will impliment later.
+Okey, no worries there, not our focus.
+What does the reward engine show? how to understand it and do the set up correctly?
+Ans: We will explain it.
+wallet page is offline again
+Ans: it never show for us we will do more test and fix it
+Analytics seems also not working
+Ans: it was working for us something is wrong maybe. We will check and if any issue we will fix it.
+How is the wallet set up atm? as discussed all separately from each other with different VPNs and IPs and locations?
+Ans: when we apply real trade at that moment we will make sure it. And explain you howto do it.
+Can we restart the bots today and track them for the next 72h together on paper trading?
+Ans: Yes we can.
+Okey lets please do it, so we can watch it for 72h before we use real money.
+Overall we need some detailed explanation about all pages, details, settings and options to be able to use it on our own
+Ans: okay.
+V2 Feedback
+Overall some ideas: Can we just start a test paper run fresh from 0 all together? So we both see the same numbers in the dashboard, not separately! So we could set up all together in one session, then I would also understand the filters and options better, and then we let it run for 72h and monitor it together. Because right now, I just created a new account again and logged in just to see 3 bots running again from 30k and I can not compare this to your own videos, because the numbers do not match. Also first of all lets focus on the DELTA NEUTRAL, NOT LOSING MONEY, BUT MAKING MONEY WITH DAILY REWARDS FARMING, STRATEGY first.This is 95% of the full idea. Then we can tackle the other strategies together. I see you always use 3 wallets, does that also mean 3 different strategies we are testing?
+Also why is the bot not always using 100% of the capital???
+Which markets are we trading? ALL? I thought we would filter them by daily rewards to farm also every day money there? https://polymarket.com/rewards
+Right now it looks like we are trying to catch a move early, for cheap and then directly sell for small gain, rinse and repeat. but this always comes with a risk.
+Why are we not doing MORE limit orders? to not pay fees and make daily farming rewards?
+To be honest, I do not really understand our strategy right now: https://poly-final-test.up.railway.app/strategy
+Is there a specific overview, on what market, what wallet bought what shares and sold them at what time? Right now it's hard to understand where the profit is coming from. I just let the bot run for 20min and it shows me with only like 2k invested, it already generated 700$ profits??? Seems unrealistic. How is that even possible?
+Have you guys done any real live trading also yet? Will it be 100% the same or might there be some issues for us?
+PolyBoot — Feedback (Paper Phase)
+A friendly, detailed review — 11 July 2026. Scope: paper simulation only. Live trading and wallets are for later.
+Hey — first of all, real respect for what you've built. The dashboard, the backend, the audit logging, the whole structure came together fast and it looks genuinely polished. I went through everything in a lot of detail (with a technical second pair of eyes) not because I doubt the work, but because I want us to cross the finish line with full confidence and no surprises later. I'm on your side here — this is just us tightening the last few screws together.
+Where we are — the good part
+The platform is clearly built. The roadmap even shows 95%, and on the surface that's fair — a huge amount is done. So the question now isn't "is it built," it's the last and most important stretch: does the delta-neutral reward strategy actually behave the way we designed it, on paper? That's the piece I'd love to nail down together before the 80% milestone.
+The one thing to align on
+What we're really building is the strategy — delta-neutral, break-even-or-better, farming daily rewards (and, longer term, building toward the airdrop). The beautiful platform is the shell around it. So the checklist further down is simply: the paper strategy does what it should, and runs stably. Nothing here is about live money.
+The non-negotiable — always hedged (this is the whole game)
+One thing above everything else: the bot must always stay hedged. If one leg fills and the other doesn't, it has to re-hedge or pull that position within seconds — it must never sit one-sided and bleed out. One-sided inventory (like the YES 100% / NO 0% we saw) is exactly what turns "break-even + rewards" into real directional losses. Rare exceptions will always exist, but as a hard rule: never get taken one-sided.
+Scope — important, to avoid any misunderstanding: this applies to Delta-Neutral mode (Mode A, 50/50), which is our focus for this phase. The planned Directional mode (Mode B, 100/0) is intentionally one-sided for explicit conviction / +EV plays — there, a single-sided book is by design and completely fine. The problem today is that the bot is running one-sided while it's in Delta-Neutral mode — that's the part that must never happen. So everything below about staying hedged is about Delta-Neutral mode only.
+That's also why our focus is pre-game / pre-match markets, where the midpoint moves slowly and quoting both sides is realistic — not live in-play markets (a match mid-game, like the Counter-Strike bets in the profit proof) where prices jump and one-sided fills are almost guaranteed. The "wins" so far came from exactly those fast in-play resolutions — that's the opposite of what we want.
+And to be clear in a friendly way: for this phase, execution and correctness are everything — design/polish is secondary. A plain UI that stays hedged and farms real rewards beats a beautiful one that drifts one-sided.
+Re-syncing with your own algo doc (I like that doc)
+You mentioned the build follows the "How Buy/Sell Works" doc 100%, and honestly that doc is really clear — I used it as my reference. A few spots seem to have drifted between the doc and the live build, so I'm sharing them just so we can re-sync (not to nitpick):
+Doc: maker-first, resting bids on both sides. In the app I see 0 resting orders, and one wallet shows as "Taker."
+Doc: always paired YES + NO, never one-sided. Right now the inventory shows YES 100% / NO 0%.
+Doc: sell complete sets only, "never-lose." The equity moves look more like one-sided scalps.
+Doc: reward R = S·Q·M·I·λ credited to the wallet as USDC. In the app it's only an estimated credit (the Strategy page even shows LP Rewards = $0.00) — not a real USDC payout.
+Doc: stop quoting at extreme odds. I see reward rows at midpoints 0.0025 and 0.9965.
+One thing matches perfectly — the capital sizing cap (about 10% of cash / $500 per pair), which is exactly why it isn't using 100% of the capital. That's totally fine and actually answers one of my earlier questions.
+About the roadmap (95% / the 80% milestone)
+The roadmap marks Week 2 — the "80% milestone: engine + wallet live" — as done, and the code for those days is clearly there. The only thing I couldn't see working yet in the running paper app is the behaviour those same days describe. Flagging gently, because these look like small "coded but not fully wired end-to-end" gaps rather than big rebuilds:
+Day 8 "Delta-Neutral 50/50, YES/NO orders" → shows 100/0 right now.
+Day 11 "Order Manager: post-only, cancel-replace" → no resting orders visible.
+Day 12 "Reward pipeline S/Q/M/I/λ + Extreme Odds" → rewards $0.00; guard fires at 0.0025 / 0.9965.
+Day 13 "Risk engine: loss cap, exposure, halt" → Risk Controls page shows no settings yet.
+That's actually why I'm optimistic — closing these feels close, not far.
+A few things I noticed on paper (let's tighten these)
+The paper books don't fully reconcile yet. I saw a note like "equity ≠ starting + realized + unrealized … money moved outside the trade ledger" (≈$810 unaccounted). Once that's $0, every PnL number becomes something we can fully trust — so I'd love this one first.
+The profit looks very high for this kind of strategy (≈+3% in a few hours, and once ≈+$700 on ~$2k in 20 minutes). Usually that means the paper fill model is a little generous; making it more conservative will make paper feel like real life.
+The engine sometimes stalls (a tick was once >1h old, 0 trades in 12h) and the run/stop state differs between pages. A steady 24/7 tick with a visible "last tick" would sort that out.
+A fresh account auto-ran 3 bots from $30k before I touched anything, so I couldn't line it up against your videos. If we start one clean run together from zero, we'll both watch the exact same numbers.
+Small stuff: the wallet and analytics pages were sometimes offline, /live gave a 404, and the default mode is Live (Paper as the default would feel safer).
+What would make me 100% comfortable releasing the 80% milestone (Tranche 2)
+Quick reminder of our setup so we're on the same page: Tranche 1 was paid up front, Tranche 2 at 80%, Tranche 3 at handover. I'd genuinely love to release Tranche 2 — I just want "80%" to mean the same thing for both of us: the paper strategy visibly working and stable. Here's my simple checklist, and none of it involves live money.
+First, a short run together (~2–4h) where we see:
+Books reconcile: unaccounted = $0.00.
+Delta-neutral actually stays balanced and self-hedges: net one-sided exposure within about ±10% per market, and if a leg fills unhedged it re-hedges or cancels within seconds — never sitting one-sided and bleeding out. Ideally shown on pre-game markets.
+Two-sided limit orders actually resting near the midpoint.
+Rewards above 0, built from the market's real Polymarket reward parameters (not a fixed number), with a one-page note on how it works.
+Sensible fills and believable PnL (no "+% per hour").
+Reward-eligible markets targeted, and the extreme-odds stop working.
+Then a stability soak (48–72h) once the above looks good:
+One consistent run/stop state, continuous ticks, no long stalls, reproducible from a seed we set.
+And a few small things alongside: a CSV export of trades + rewards so I can double-check the numbers myself, a quick kill-switch test, the small bugs above fixed, and the page-by-page walkthrough doc (GitBook) so I can run it on my own.
+For handover / Tranche 3 (later — no pressure now): the same thing proven with one tiny real order live, so we know real rewards actually land, plus wallets/funding and the rest. We'll define that together when we get there.
+A few detailed questions (whenever — no rush)
+These are just to help me understand the tool fully. Wherever it's easy, a concrete number, market ID, formula, or a quick screenshot helps a lot.
+1 — Rewards → real USDC
+On the Strategy page, LP Rewards = $0.00, yet the Rewards Audit lists 500+ scored ticks (Σ reward ≈ 337). How does one "reward score" row become actual USDC credited to a wallet?
+The algo doc uses USD_tick = rate_per_day × Δt/86400 × clamp(R,0,1.5). What is rate_per_day — fixed, or pulled live from Polymarket per market?
+Which markets from Polymarket's Liquidity Rewards Program (polymarket.com/rewards) is the bot farming? Market slugs / condition IDs would be great.
+How is our share of a market's daily reward pool worked out vs other liquidity providers?
+Why is the credited reward $0.00 today if this is reward farming?
+2 — Order type & resting behaviour
+Are orders placed as limit / post-only (GTC) maker orders, or market orders? (Paper and Live.)
+The dashboard shows 0 resting orders — since rewards need resting orders, how do they accrue?
+What's the intended resting time (TTL) per quote before cancel/replace?
+3 — Is "Delta Neutral" actually neutral?
+In DN 50/50 mode, why does Analytics → Inventory Exposure show YES 100% / NO 0%?
+What's the target balance and allowed imbalance band? What triggers a rebalance, and how fast?
+Why does "Directional Alpha" hold one-sided positions (292 YES / 0 NO) in a DN run?
+4 — Ledger integrity
+What causes the "money moved outside the trade ledger" (~$810.97 unaccounted)?
+Which function writes balances (e.g. fill_trade_and_settle), and where can value slip outside the ledger?
+Can we get to unaccounted = $0.00 (to the cent) over a multi-hour run?
+5 — Paper fill realism
+When exactly does a paper BUY fill (ask < limit / strictCross)? Queue position and partial fills modelled?
+Does the model include any adverse selection? If not, how close will paper be to live?
+What realistic return range should we expect live?
+6 — Market selection & extreme-odds guard
+How does the engine pick which markets to quote (Markets filters only by volume/liquidity/end)?
+Reward rows appear at 0.0025 and 0.9965 — is the extreme-odds guard active, and why didn't it trigger there?
+7 — Execution architecture & stability
+Is the engine event-driven (WebSocket) or a fixed-interval REST poll? (Spec mentions millisecond cancel-replace; app shows 12–45s ticks.)
+What's the paper tick interval now, and where's it heading?
+What causes the stalls (last tick >1h, 0 trades/12h), and how do we get a reliable 72h run? Worker embedded or separate?
+8 — Reproducibility & parity
+Can we start a clean run from a seed we set, same DN config on all 3 wallets, watching the same numbers?
+Are the 3 wallets running 3 different strategies? For this phase, all 3 identical DN would be ideal.
+Can we get one combined dashboard with a per-wallet filter?
+Have you run any tiny real order end-to-end on the CLOB yet? If yes, the order/tx IDs would be great.
+Thanks so much for everything — I'm genuinely excited about this, and I really think we're close. Whenever you're ready, let's do one clean run together and knock these out.
+Reply to the profit proofs (E2E + Wins-Only)
+Thanks for pulling the account history and putting these together — genuinely helpful. Reading them closely, they actually line up with the questions above rather than settle them. Quick summary of what they show:
+The gains are directional, not delta-neutral. Almost every winning sell is on an esports match that was resolving — e.g. the bot held 9z ("9z vs Alliance") from ~14¢ and rode it up to 78–89¢ as 9z won the match; the report now shows that market at live mid 1.000. Buying the eventual winner at 14¢ is pure luck / a directional gamble, not market-making. If 9z had lost, those +$80 / +$96 / +$117 wins would have been equally large losses.
+The profit is concentrated and fragile: ~79% of the total came from a single hour (10:00 UTC) on that one match. That's variance, not a repeatable edge.
+"Wins only" leaves out the full picture: it excludes the losing sells and the 16 open positions still marked at ~$1,543. To judge real performance we'd need net PnL including losers and open inventory.
+Your own notes confirm the key points: the rewards (~$400–524) are "an estimated score credit … not a venue payout" (so not real USDC), and it's "not a Polymarket cash-out proof" (paper only). The realized-PnL column is even flagged as mislabeled, and 1,806 of 1,948 orders were cancelled.
+So this is a ~3.7-hour paper run whose profit is directional luck on resolving sports markets plus an estimated (not real) reward credit. None of this is a knock on the build — it just means the two things I still need to see are: (1) the book staying genuinely delta-neutral (both sides balanced, not one-sided), and (2) real reward accrual — on one clean run we start together. Once I see those, I'm fully comfortable.
+On the completion / trust report (94%)
+Thanks for this one too — and real credit where it's due: you're clearly honest in it that live needs funded capital and that you're not promising risk-free profit. That's appreciated.
+One thing to flag kindly, though: the E2E suite proves the pages load and the code paths run — not that the strategy itself is correct. That's the whole reason a report can read 94% while, in the running app, the book is 100/0 instead of delta-neutral, the ledger is ~$810 out, and real reward payout is $0. A page can pass its E2E check (it renders) and still show wrong numbers.
+So it doesn't really change the checklist — and honestly we don't need a fourth report. The one thing that settles all of this is the opposite of a report: one clean run together where we watch it stay genuinely delta-neutral (both sides), accrue real rewards, and keep the ledger at $0 unaccounted. Show me that and I'm 100% in.

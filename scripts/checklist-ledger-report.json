@@ -1,0 +1,35 @@
+{
+  "allOk": true,
+  "results": [
+    {
+      "label": "Prime Maker",
+      "balance_usdc": 10000,
+      "starting": 10000,
+      "tradeCount": 0,
+      "cashDelta": 0,
+      "inventoryDelta": 0,
+      "verdict": "OK — books balance.",
+      "ok": true
+    },
+    {
+      "label": "Hedge Maker",
+      "balance_usdc": 10000,
+      "starting": 10000,
+      "tradeCount": 0,
+      "cashDelta": 0,
+      "inventoryDelta": 0,
+      "verdict": "OK — books balance.",
+      "ok": true
+    },
+    {
+      "label": "Edge Liquidity",
+      "balance_usdc": 10000,
+      "starting": 10000,
+      "tradeCount": 0,
+      "cashDelta": 0,
+      "inventoryDelta": 0,
+      "verdict": "OK — books balance.",
+      "ok": true
+    }
+  ]
+}

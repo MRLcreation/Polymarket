@@ -2,6 +2,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import type { Json } from "@/integrations/supabase/types";
 
 const CLOB_HOST = "https://clob.polymarket.com";
 const CLOB_TIMEOUT_MS = 12_000;
@@ -14,7 +15,9 @@ export type MarketDiagnostics = {
   active: boolean | null;
   accepting_orders: boolean | null;
   neg_risk: boolean | null;
-  clob: Record<string, unknown> | null;
+  // JSON-safe (not Record<string, unknown>) — unknown fails TanStack's server-fn
+  // serializability check and collapses the fn's return type to {} for callers.
+  clob: Record<string, Json> | null;
   clob_error: string | null;
   /** True when CLOB says active + accepting and no fetch error */
   tradable: boolean;
@@ -159,7 +162,7 @@ export const getMarketDiagnostics = createServerFn({ method: "POST" })
       console.warn("[diagnostics] local lookup:", msg);
     }
 
-    let clob: Record<string, unknown> | null = null;
+    let clob: Record<string, Json> | null = null;
     let clob_error: string | null = null;
 
     if (conditionId) {
@@ -175,9 +178,9 @@ export const getMarketDiagnostics = createServerFn({ method: "POST" })
           const body = (await r.json()) as unknown;
           // Some endpoints wrap; prefer object with condition_id / tokens
           if (body && typeof body === "object" && !Array.isArray(body)) {
-            clob = body as Record<string, unknown>;
+            clob = body as Record<string, Json>;
           } else if (Array.isArray(body) && body[0] && typeof body[0] === "object") {
-            clob = body[0] as Record<string, unknown>;
+            clob = body[0] as Record<string, Json>;
           } else {
             clob_error = "Unexpected CLOB response shape";
           }

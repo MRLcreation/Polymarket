@@ -1,9 +1,29 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { AppShell } from "@/components/app-shell";
 import { TradingModeProvider } from "@/hooks/use-trading-mode";
 
 function AuthenticatedLayout() {
+  const navigate = useNavigate();
+  // Auth-gate inside the component, after mount. A beforeLoad redirect fires
+  // during initial hydration and swaps the tree to /auth while React is still
+  // reconciling the server shell — guaranteed hydration mismatch. Rendering
+  // null while checking matches the ssr:false server output exactly.
+  const [authed, setAuthed] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    void resolveAuthUser().then((user) => {
+      if (!mounted) return;
+      if (user) setAuthed(true);
+      else void navigate({ to: "/auth", replace: true });
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [navigate]);
+
+  if (!authed) return null;
   return (
     <TradingModeProvider>
       <AppShell />
@@ -53,12 +73,5 @@ export function clearAuthSessionCache() {
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
-  // Don't re-run beforeLoad on every child click for 60s
-  staleTime: 60_000,
-  beforeLoad: async () => {
-    const user = await resolveAuthUser();
-    if (!user) throw redirect({ to: "/auth" });
-    return { user };
-  },
   component: AuthenticatedLayout,
 });

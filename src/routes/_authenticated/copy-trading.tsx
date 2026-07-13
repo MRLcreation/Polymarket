@@ -294,7 +294,7 @@ function CopyTradingPage() {
 
   const st = statusQ.data;
   const pendingCount = queue.filter((q) => q.status === "pending" || q.status === "claimed").length;
-  const doneCount = queue.filter((q) => q.status === "done" || q.status === "completed").length;
+  const doneCount = queue.filter((q) => q.status === "done").length;
   const failedCount = queue.filter((q) => q.status === "failed" || q.status === "cancelled").length;
   const step1 = (st?.targets ?? targets.length) > 0;
   const step2 = (st?.enabled ?? enabledCount) > 0;

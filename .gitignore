@@ -24,6 +24,9 @@ dist-ssr
 
 # Local artifacts / dumps
 scripts/out/
+test-results/
+scripts/full-db-setup-report.json
+scripts/out-bootstrap-report.json
 *.rar
 *.zip
 .polyboot/

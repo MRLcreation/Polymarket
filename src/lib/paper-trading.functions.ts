@@ -635,15 +635,20 @@ export async function runPaperTickForUser(
               const avg = Number(fresh.avg_price);
               const pnl = +((settlePrice - avg) * qty).toFixed(6);
               // 1) Consume the inventory first (verified, by row id).
+              const closedAt = new Date().toISOString();
               const { data: upd, error: uErr } = await sb.from("positions").update({
-                quantity: 0, status: "closed", closed_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+                quantity: 0, status: "closed", closed_at: closedAt, updated_at: closedAt,
               }).eq("id", fresh.id).gt("quantity", 0).select("id");
               if (uErr || !upd || upd.length === 0) continue; // concurrent change — retry next window
               // 2) Ledger trade, 3) cash credit.
+              // external_id must be unique PER CLOSURE (position row + close time):
+              // a plain wallet-market-token key collides on the trades unique index
+              // when the same token settles again after a re-buy, silently dropping
+              // the SELL row while the position is already zeroed = inventory leak.
               const { error: stErr } = await sb.from("trades").insert({
                 wallet_id: p.wallet_id, market_id: p.market_id, side: "SELL" as const,
                 price: settlePrice, size: qty, pnl, paper: true,
-                external_id: `settle-${p.wallet_id}-${p.market_id}-${p.token_id}`,
+                external_id: `settle-${fresh.id}-${closedAt}`,
                 token_id: p.token_id, fee_usdc: 0,
               });
               if (stErr) console.error("[paper-tick] settlement trade failed", stErr.message);

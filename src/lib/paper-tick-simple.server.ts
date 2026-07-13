@@ -70,6 +70,13 @@ const MAKER_MAX_SPREAD = 0.06;
 const MIN_HOLD_MS = 30 * 60_000;
 // Maker pair-quotes to post per wallet per tick.
 const MAX_QUOTES_PER_TICK = 3;
+// Engine tick cadence in seconds. Reward accrual pro-rates the market's daily
+// rate over exactly this window per tick, so it MUST match how often the tick
+// actually runs (background worker + worker-loop). Passing a larger value than
+// the real cadence multiplies estimated rewards by that ratio.
+export { PAPER_TICK_INTERVAL_SEC } from "./tick-config";
+import { PAPER_TICK_INTERVAL_SEC } from "./tick-config";
+
 // Rest longer so rewards accrue (maker must rest on book). Cancel-replace
 // after this window if not filled; re-quote at drifted bid next tick.
 const QUOTE_TTL_MS = 10 * 60_000; // 10 minutes
@@ -498,7 +505,7 @@ async function runSimplePaperTickLocked(
         type: "daily_loss",
         severity: "critical",
         message: `Paper risk halt: day PnL $${dayPnl.toFixed(2)} ≤ -$${w.dailyLossLimit}`,
-      } as Record<string, unknown>);
+      });
       console.warn(
         `[simple-tick] RISK HALT wallet=${w.id.slice(0, 8)} dayPnl=${dayPnl.toFixed(2)} limit=${w.dailyLossLimit}`,
       );
@@ -1310,7 +1317,7 @@ async function runSimplePaperTickLocked(
           externalMarketId: m.id,
           paper: true,
           ratePerDay: rate,
-          intervalSec: 45,
+          intervalSec: PAPER_TICK_INTERVAL_SEC,
           midpoint: mid,
           bestBid: bookY.bestBid,
           bestAsk: bookY.bestAsk,
@@ -1410,7 +1417,7 @@ async function runSimplePaperTickLocked(
         externalMarketId: pr.marketId,
         paper: true,
         ratePerDay: rate,
-        intervalSec: 45,
+        intervalSec: PAPER_TICK_INTERVAL_SEC,
         midpoint: mid,
         bestBid: bookY.bestBid,
         bestAsk: bookY.bestAsk,

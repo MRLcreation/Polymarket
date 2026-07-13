@@ -1,0 +1,55 @@
+{
+  "ok": false,
+  "project": "nhmxkyucyaticfmqatnp",
+  "apiUrl": "https://nhmxkyucyaticfmqatnp.supabase.co",
+  "localFunctions": [
+    "paper-tick"
+  ],
+  "steps": [
+    {
+      "name": "env url",
+      "pass": true,
+      "msg": "https://nhmxkyucyaticfmqatnp.supabase.co"
+    },
+    {
+      "name": "env service role",
+      "pass": true,
+      "msg": ""
+    },
+    {
+      "name": "local functions present",
+      "pass": true,
+      "msg": "paper-tick"
+    },
+    {
+      "name": "edge deploy paper-tick",
+      "pass": true,
+      "msg": "ACTIVE (invoke ran; APP_URL not reachable from cloud: {\"ok\":false,\"error\":\"error sending request for url (http://localhost:8080/api/public/paper-tick): cl)"
+    },
+    {
+      "name": "edge APP_URL public",
+      "pass": false,
+      "msg": "Set APP_URL to a public host (Railway/ngrok), not localhost"
+    },
+    {
+      "name": "local paper-tick",
+      "pass": true,
+      "msg": "HTTP 200 {\"ok\":true,\"ticked\":1,\"fills\":0,\"placed\":0,\"entries\":0,\"exits\":0}"
+    },
+    {
+      "name": "auth login",
+      "pass": true,
+      "msg": "019ad8e5-803f-4e32-84c0-a6d2e0776857"
+    },
+    {
+      "name": "user wallets",
+      "pass": true,
+      "msg": "Prime Maker=10000; Edge Liquidity=10000; Hedge Maker=10000"
+    }
+  ],
+  "summary": {
+    "pass": 7,
+    "fail": 1,
+    "total": 8
+  }
+}

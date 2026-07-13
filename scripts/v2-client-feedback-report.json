@@ -1,0 +1,279 @@
+{
+  "project": "nhmxkyucyaticfmqatnp",
+  "pass": 34,
+  "partial": 1,
+  "open": 6,
+  "fail": 0,
+  "total": 41,
+  "coreNonNegotiable": {
+    "ids": [
+      "A1",
+      "A2",
+      "A3",
+      "A4",
+      "A5",
+      "A6",
+      "A7",
+      "A8",
+      "A9",
+      "L1",
+      "L2",
+      "L3",
+      "L5",
+      "L9",
+      "L10",
+      "L11"
+    ],
+    "allOk": true,
+    "fails": []
+  },
+  "fixed100Claim": "NO — open/partial remain",
+  "items": [
+    {
+      "id": "A1",
+      "title": "Always hedged: same-tick re-hedge OR orphan flatten",
+      "status": "PASS",
+      "evidence": "paper-tick-simple has RE-HEDGE + ORPHAN FLATTEN paths"
+    },
+    {
+      "id": "A2",
+      "title": "Never-lose: complete sets only when buyPerSet < $1",
+      "status": "PASS",
+      "evidence": "SET_NEVER_LOSE_MAX=0.999 gate on pair quotes / TP"
+    },
+    {
+      "id": "A3",
+      "title": "Maker-first: two-sided YES+NO limit pair quotes",
+      "status": "PASS",
+      "evidence": "PAIR QUOTE (limit @ bid) places YES+NO resting limits"
+    },
+    {
+      "id": "A4",
+      "title": "Extreme-odds guard mid 0.15–0.85",
+      "status": "PASS",
+      "evidence": "MID_MIN/MID_MAX + quote/book filters"
+    },
+    {
+      "id": "A5",
+      "title": "Reward formula R=S·Q·M·I·λ from market params",
+      "status": "PASS",
+      "evidence": "reward-engine computeReward S,Q,M,I,lambda"
+    },
+    {
+      "id": "A6",
+      "title": "Target reward-eligible markets (polymarket rewards)",
+      "status": "PASS",
+      "evidence": "markets query .eq(rewards_enabled, true)"
+    },
+    {
+      "id": "A7",
+      "title": "Paper is default mode (not Live)",
+      "status": "PASS",
+      "evidence": "use-trading-mode: Paper default for new sessions"
+    },
+    {
+      "id": "A8",
+      "title": "Engines do NOT auto-start on signup/seed",
+      "status": "PASS",
+      "evidence": "seed migration forces delta_neutral + engines off"
+    },
+    {
+      "id": "A9",
+      "title": "Risk: daily loss halt + exposure limit",
+      "status": "PASS",
+      "evidence": "RISK HALT on daily loss; exposure_limit checked"
+    },
+    {
+      "id": "A10",
+      "title": "Kill-switch / emergency stop",
+      "status": "PASS",
+      "evidence": "api.functions emergency-stop halts all engines + cancels orders"
+    },
+    {
+      "id": "A11",
+      "title": "Ledger: rewards not mixed into cash identity",
+      "status": "PASS",
+      "evidence": "audit.functions excludes rewards from expectedCash"
+    },
+    {
+      "id": "A12",
+      "title": "fill_trade_and_settle reopen + SELL pnl fix",
+      "status": "PASS",
+      "evidence": "migration 20260713 present"
+    },
+    {
+      "id": "A13",
+      "title": "24/7 tick worker path (not browser-only)",
+      "status": "PASS",
+      "evidence": "background-worker + worker-loop.mjs"
+    },
+    {
+      "id": "A14",
+      "title": "Tick interval 5s (client request)",
+      "status": "OPEN",
+      "evidence": "current PAPER_EVERY_MS=45000ms (client asked 5s; still ~45s)"
+    },
+    {
+      "id": "A15",
+      "title": "GitBook page-by-page documentation",
+      "status": "OPEN",
+      "evidence": "no full GitBook"
+    },
+    {
+      "id": "A16",
+      "title": "User-facing CSV export of trades + rewards",
+      "status": "OPEN",
+      "evidence": "CSV export only behind /admin activity — not client user path"
+    },
+    {
+      "id": "A17",
+      "title": "Copy trading (client: later)",
+      "status": "OPEN",
+      "evidence": "Client said not focus — deferred"
+    },
+    {
+      "id": "A18",
+      "title": "Real venue USDC reward payout (not paper estimate)",
+      "status": "OPEN",
+      "evidence": "Paper accrues estimated credit only — client accepted for paper phase"
+    },
+    {
+      "id": "A19",
+      "title": "48–72h stability soak completed together",
+      "status": "OPEN",
+      "evidence": "Capability exists; multi-day soak not yet run with client"
+    },
+    {
+      "id": "L0",
+      "title": "Auth login test user",
+      "status": "PASS",
+      "evidence": "019ad8e5-803f-4e32-84c0-a6d2e0776857"
+    },
+    {
+      "id": "L1",
+      "title": "3 paper wallets seeded $10k each",
+      "status": "PASS",
+      "evidence": "count=3 labels=[Prime Maker, Hedge Maker, Edge Liquidity] cashSum=30000"
+    },
+    {
+      "id": "L2",
+      "title": "All wallets identical DN mode",
+      "status": "PASS",
+      "evidence": "delta_neutral,delta_neutral,delta_neutral"
+    },
+    {
+      "id": "L3",
+      "title": "Engines OFF until Start (no auto-run)",
+      "status": "PASS",
+      "evidence": "running=false; running=false; running=false"
+    },
+    {
+      "id": "L4",
+      "title": "Risk settings populated (not zeros)",
+      "status": "PASS",
+      "evidence": "loss=500/exp=5000; loss=500/exp=5000; loss=500/exp=5000"
+    },
+    {
+      "id": "L5",
+      "title": "Ledger unaccounted = $0 (cash+inventory)",
+      "status": "PASS",
+      "evidence": "[{\"label\":\"Prime Maker\",\"cashDelta\":0,\"invDelta\":0,\"trades\":0},{\"label\":\"Hedge Maker\",\"cashDelta\":0,\"invDelta\":0,\"trades\":0},{\"label\":\"Edge Liquidity\",\"cashDelta\":0,\"invDelta\":0,\"trades\":0}]"
+    },
+    {
+      "id": "L6",
+      "title": "Reward-enabled markets available",
+      "status": "PASS",
+      "evidence": "rewards_enabled count=573"
+    },
+    {
+      "id": "L7",
+      "title": "Deployed fill_trade_and_settle matches reopen/pnl fix",
+      "status": "PASS",
+      "evidence": "avg_price pnl + reopen present in live DB"
+    },
+    {
+      "id": "L8",
+      "title": "App health",
+      "status": "PASS",
+      "evidence": "{\"status\":\"ok\",\"services\":{\"database\":\"healthy\",\"realtime\":\"healthy\",\"websocket\":\"degraded\",\"trading_engine\":\"running\",\""
+    },
+    {
+      "id": "L9",
+      "title": "Paper ticks OK with engines ON",
+      "status": "PASS",
+      "evidence": "[{\"ok\":true,\"ticked\":2,\"fills\":0,\"placed\":18,\"entries\":9,\"exits\":0},{\"ok\":true,\"ticked\":2,\"fills\":0,\"placed\":18,\"entries\":9,\"exits\":0}]"
+    },
+    {
+      "id": "L10",
+      "title": "Resting limit orders in YES+NO pairs",
+      "status": "PASS",
+      "evidence": "open=36 pairMarkets=18 singleSide=0"
+    },
+    {
+      "id": "L11",
+      "title": "No quotes outside mid 0.15–0.85",
+      "status": "PASS",
+      "evidence": "extremePriceOrders=0"
+    },
+    {
+      "id": "L12",
+      "title": "Open inventory not stuck one-sided (YES-only/NO-only)",
+      "status": "PASS",
+      "evidence": "oneSidedOpenMarkets=0 openPosRows=0"
+    },
+    {
+      "id": "L13",
+      "title": "Paper reward accrual path (estimated credit rows)",
+      "status": "PASS",
+      "evidence": "rewards rows for user wallets=108 (0 OK if ticks short / no rest time)"
+    },
+    {
+      "id": "L14",
+      "title": "Restored engines OFF after test",
+      "status": "PASS",
+      "evidence": "engine_running=false + cancelled resting"
+    },
+    {
+      "id": "L15",
+      "title": "Edge paper-tick deployed",
+      "status": "PARTIAL",
+      "evidence": "ACTIVE but APP_URL=localhost (cloud cannot reach app)"
+    },
+    {
+      "id": "R/wallets",
+      "title": "Route /wallets loads",
+      "status": "PASS",
+      "evidence": "HTTP 200"
+    },
+    {
+      "id": "R/analytics",
+      "title": "Route /analytics loads",
+      "status": "PASS",
+      "evidence": "HTTP 200"
+    },
+    {
+      "id": "R/risk",
+      "title": "Route /risk loads",
+      "status": "PASS",
+      "evidence": "HTTP 200"
+    },
+    {
+      "id": "R/strategy",
+      "title": "Route /strategy loads",
+      "status": "PASS",
+      "evidence": "HTTP 200"
+    },
+    {
+      "id": "R/rewards",
+      "title": "Route /rewards loads",
+      "status": "PASS",
+      "evidence": "HTTP 200"
+    },
+    {
+      "id": "R/diagnostics",
+      "title": "Route /diagnostics loads",
+      "status": "PASS",
+      "evidence": "HTTP 200"
+    }
+  ]
+}

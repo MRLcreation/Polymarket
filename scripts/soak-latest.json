@@ -1,0 +1,60 @@
+{
+  "at": "2026-07-13T07:24:32.156Z",
+  "engines": [
+    {
+      "mode": "delta_neutral",
+      "on": true
+    },
+    {
+      "mode": "delta_neutral",
+      "on": true
+    },
+    {
+      "mode": "delta_neutral",
+      "on": true
+    }
+  ],
+  "openOrders": 39,
+  "trades": 4,
+  "rewardRows": 779,
+  "oneSidedMarkets": 0,
+  "openPosRows": 0,
+  "ledgerOk": true,
+  "ledger": [
+    {
+      "label": "Edge Liquidity",
+      "cash": 9990.787,
+      "rewards": 13,
+      "cashDelta": 0,
+      "invDelta": 0,
+      "tradeCount": 2
+    },
+    {
+      "label": "Hedge Maker",
+      "cash": 10000,
+      "rewards": 13.1,
+      "cashDelta": 0,
+      "invDelta": 0,
+      "tradeCount": 0
+    },
+    {
+      "label": "Prime Maker",
+      "cash": 9990.787,
+      "rewards": 12.85,
+      "cashDelta": 0,
+      "invDelta": 0,
+      "tradeCount": 2
+    }
+  ],
+  "tick": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "ticked": 2,
+      "fills": 0,
+      "placed": 0,
+      "entries": 0,
+      "exits": 0
+    }
+  }
+}

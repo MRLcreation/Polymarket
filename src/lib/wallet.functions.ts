@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import type { Database } from "@/integrations/supabase/types";
 
 const uuid = z.string().uuid();
 const AddressSchema = z.string().regex(/^0x[a-fA-F0-9]{40}$/, "Invalid 0x address");
@@ -779,7 +780,9 @@ export const updateLiveClobConfig = createServerFn({ method: "POST" })
       );
     }
 
-    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    const patch: Database["public"]["Tables"]["wallets"]["Update"] = {
+      updated_at: new Date().toISOString(),
+    };
     if (funder !== undefined) patch.funder_address = funder;
     if (data.signature_type !== undefined) patch.signature_type = data.signature_type;
 

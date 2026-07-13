@@ -1,0 +1,27 @@
+{
+  "ok": true,
+  "project": "nhmxkyucyaticfmqatnp",
+  "tables": 20,
+  "functions": 18,
+  "migrateOk": 99,
+  "migrateFail": 1,
+  "fails": [
+    {
+      "file": "20260624054806_347baf11-664c-470f-a689-c8e708b356fa.sql",
+      "error": "relation \"wallets\" is already member of publication \"supabase_realtime\""
+    }
+  ],
+  "rest": {
+    "profiles": "OK",
+    "wallets": "OK",
+    "markets": "OK",
+    "orders": "OK",
+    "trades": "OK",
+    "positions": "OK",
+    "rewards": "OK",
+    "strategy_settings": "OK"
+  },
+  "email": "chainforge.app@gmail.com",
+  "password": "chainforge.app@gmail.com",
+  "login": "ok"
+}

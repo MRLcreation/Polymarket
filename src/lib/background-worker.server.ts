@@ -39,8 +39,14 @@ export type BackgroundWorkerStatus = {
   note: string;
 };
 
-const PAPER_EVERY_MS = 45_000;
-const LIVE_EVERY_MS = 30_000;
+// Client V2: paper phase requested ~5s ticks (was 45s / earlier 12s).
+// Derived from the engine's shared constant so reward accrual (which pro-rates
+// the daily rate over exactly one tick interval) can never drift from the
+// actual cadence again.
+import { PAPER_TICK_INTERVAL_SEC } from "./paper-tick-simple.server";
+
+const PAPER_EVERY_MS = PAPER_TICK_INTERVAL_SEC * 1000;
+const LIVE_EVERY_MS = 15_000;
 
 let bootstrapped = false;
 let running = false;
@@ -109,7 +115,10 @@ async function runPaperTick(): Promise<TickSnapshot> {
     );
     const ok = results.filter((r) => r.status === "fulfilled").length;
     const totals = results
-      .filter((r): r is PromiseFulfilledResult<{ fills: number; placed: number }> => r.status === "fulfilled")
+      .filter(
+        (r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof runSimplePaperTick>>> =>
+          r.status === "fulfilled",
+      )
       .reduce(
         (a, r) => ({
           fills: a.fills + (r.value.fills ?? 0),

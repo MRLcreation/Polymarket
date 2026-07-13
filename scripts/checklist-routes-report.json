@@ -1,0 +1,96 @@
+{
+  "fail": 0,
+  "results": [
+    {
+      "path": "/",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/markets",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/engine",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/strategy",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/risk",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/copy-trading",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/reward-engine",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/rewards",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/wallets",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/withdrawals",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/analytics",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/profile",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/modules",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/diagnostics",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    },
+    {
+      "path": "/auth",
+      "status": 200,
+      "loc": "",
+      "ok": true
+    }
+  ],
+  "note": "Unauthed redirects to /auth expected; full login UI covered by playwright"
+}

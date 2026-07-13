@@ -1,0 +1,156 @@
+{
+  "ok": false,
+  "project": "nhmxkyucyaticfmqatnp",
+  "apiUrl": "https://nhmxkyucyaticfmqatnp.supabase.co",
+  "app": "http://localhost:8080",
+  "steps": [
+    {
+      "name": "env SUPABASE_URL",
+      "pass": true,
+      "msg": "https://nhmxkyucyaticfmqatnp.supabase.co"
+    },
+    {
+      "name": "env service role",
+      "pass": true,
+      "msg": ""
+    },
+    {
+      "name": "env publishable",
+      "pass": true,
+      "msg": ""
+    },
+    {
+      "name": "env CRON_SECRET",
+      "pass": true,
+      "msg": ""
+    },
+    {
+      "name": "env matches vite",
+      "pass": true,
+      "msg": ""
+    },
+    {
+      "name": "edge local present",
+      "pass": true,
+      "msg": "paper-tick"
+    },
+    {
+      "name": "edge remote paper-tick",
+      "pass": false,
+      "msg": "HTTP 404 NOT DEPLOYED"
+    },
+    {
+      "name": "pg connect",
+      "pass": true,
+      "msg": "postgresql://postgres.nhmxkyucyaticfmqatnp:***@aws-1-ap-south-1.pooler.supabase."
+    },
+    {
+      "name": "pg tables",
+      "pass": true,
+      "msg": "count=20"
+    },
+    {
+      "name": "pg functions",
+      "pass": true,
+      "msg": "count=21"
+    },
+    {
+      "name": "pg seed data",
+      "pass": true,
+      "msg": "{\"wallets\":\"6\",\"profiles\":\"2\",\"ss\":\"6\",\"markets\":\"338\",\"orders\":\"48\"}"
+    },
+    {
+      "name": "auth login",
+      "pass": true,
+      "msg": "019ad8e5-803f-4e32-84c0-a6d2e0776857"
+    },
+    {
+      "name": "user wallets >= 3",
+      "pass": true,
+      "msg": "Prime Maker=10000; Edge Liquidity=10000; Hedge Maker=10000"
+    },
+    {
+      "name": "user strategy_settings",
+      "pass": true,
+      "msg": "delta_neutral,delta_neutral,delta_neutral"
+    },
+    {
+      "name": "strategy DN default",
+      "pass": true,
+      "msg": "delta_neutral,delta_neutral,delta_neutral"
+    },
+    {
+      "name": "user read markets",
+      "pass": true,
+      "msg": "sample=5"
+    },
+    {
+      "name": "user read orders",
+      "pass": true,
+      "msg": "sample=0"
+    },
+    {
+      "name": "user read positions",
+      "pass": true,
+      "msg": "sample=0"
+    },
+    {
+      "name": "rpc ensure_my_paper_wallets",
+      "pass": true,
+      "msg": "ok"
+    },
+    {
+      "name": "app home",
+      "pass": true,
+      "msg": "HTTP 200"
+    },
+    {
+      "name": "app /auth",
+      "pass": true,
+      "msg": "HTTP 200"
+    },
+    {
+      "name": "api /api/public/health",
+      "pass": true,
+      "msg": "HTTP 200 {\"status\":\"ok\",\"services\":{\"database\":\"healthy\",\"realtime\":\"healthy\",\"websocket\":\"degraded\",\"trading_engine\":\"running\",\""
+    },
+    {
+      "name": "api /api/public/paper-tick",
+      "pass": true,
+      "msg": "HTTP 200 {\"ok\":true,\"ticked\":1,\"fills\":0,\"placed\":0,\"entries\":0,\"exits\":0}"
+    },
+    {
+      "name": "api /api/public/live-tick",
+      "pass": true,
+      "msg": "HTTP 200 {\"ok\":true,\"eligible\":0,\"placed\":0,\"cancelled\":0,\"halted\":0,\"errors\":[],\"message\":\"no live wallets running\"}"
+    },
+    {
+      "name": "api /api/public/sync-markets",
+      "pass": true,
+      "msg": "HTTP 200 {\"ok\":true,\"scanned\":300,\"upserted\":300,\"closed\":0,\"source\":\"gamma\"}"
+    },
+    {
+      "name": "api /api/public/heartbeat",
+      "pass": true,
+      "msg": "HTTP 401 Invalid signature"
+    },
+    {
+      "name": "api /api/public/sync-rewards",
+      "pass": true,
+      "msg": "HTTP 200 <!DOCTYPE html><html lang=\"en\" class=\"font-sans antialiased\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,"
+    },
+    {
+      "name": "api paper-tick rejects no secret",
+      "pass": true,
+      "msg": "HTTP 401"
+    }
+  ],
+  "localEdge": [
+    "paper-tick"
+  ],
+  "summary": {
+    "pass": 27,
+    "fail": 1,
+    "total": 28
+  }
+}

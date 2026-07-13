@@ -13,7 +13,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { paperTradingTick } from "@/lib/paper-trading.functions";
 import { cn } from "@/lib/utils";
-import { Loader2, Play } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
+import { Download, Loader2, Play } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/analytics")({
   head: () => ({ meta: [{ title: "Analytics — Polymarket Liquidity Suite" }] }),
@@ -25,7 +26,7 @@ function AnalyticsPage() {
     queryKey: ["trades", "100"],
     queryFn: async () => {
       const { data, error } = await supabase.from("trades")
-        .select("*, markets(name)").order("executed_at", { ascending: false }).limit(100);
+        .select("*, markets(name), wallets(label)").order("executed_at", { ascending: false }).limit(100);
       if (error) throw error; return data;
     },
   });
@@ -186,12 +187,36 @@ function AnalyticsPage() {
 
       {view === "trades" && (
 
-      <PanelCard title="Trade History" subtitle={`${trades.data?.length ?? 0} recent fills`}>
+      <PanelCard
+        title="Trade History"
+        subtitle={`${trades.data?.length ?? 0} recent fills`}
+        right={
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={(trades.data?.length ?? 0) === 0}
+            onClick={() =>
+              downloadCsv(
+                `trades-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "")}`,
+                ["executed_at", "wallet", "market", "side", "price", "size", "fee_usdc", "pnl", "paper"],
+                (trades.data ?? []).map((t: any) => [
+                  t.executed_at, t.wallets?.label ?? t.wallet_id, t.markets?.name ?? t.market_id,
+                  t.side, t.price, t.size, t.fee_usdc ?? 0, t.pnl ?? 0, t.paper ? "yes" : "no",
+                ]),
+              )
+            }
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export CSV
+          </Button>
+        }
+      >
         <div className="mobile-table-scroll overflow-x-auto max-w-full" data-mobile-scroll="true">
-          <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-sm">
+          <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm">
             <thead>
               <tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground">
                 <th className="px-3 py-2 font-medium">Time</th>
+                <th className="px-3 py-2 font-medium">Wallet</th>
                 <th className="px-3 py-2 font-medium">Market</th>
                 <th className="px-3 py-2 font-medium">Side</th>
                 <th className="px-3 py-2 font-medium text-right">Price</th>
@@ -203,6 +228,7 @@ function AnalyticsPage() {
               {(trades.data ?? []).slice(0, 20).map((t: any) => (
                 <tr key={t.id} className="border-t border-border/60 hover:bg-accent/30">
                   <td className="px-3 py-2 text-xs text-muted-foreground">{new Date(t.executed_at).toLocaleTimeString()}</td>
+                  <td className="px-3 py-2 text-xs truncate max-w-[120px]">{t.wallets?.label ?? "—"}</td>
                   <td className="px-3 py-2 truncate max-w-[280px]">{t.markets?.name ?? "—"}</td>
                   <td className="px-3 py-2">
                     <span className={cn("text-[11px] rounded-full px-2 py-0.5 ring-1",
@@ -217,7 +243,7 @@ function AnalyticsPage() {
                 </tr>
               ))}
               {(trades.data?.length ?? 0) === 0 && (
-                <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">No trades yet — paper engine will populate soon.</td></tr>
+                <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">No trades yet — paper engine will populate soon.</td></tr>
               )}
             </tbody>
           </table></div>
