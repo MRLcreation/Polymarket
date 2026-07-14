@@ -27,6 +27,7 @@ import {
   MIN_DAILY_PAYOUT_USD,
   type RewardParams,
 } from "./reward-engine";
+import { queueAheadOf } from "./paper-matcher.server";
 import type { LiveBook, TradePrint } from "./market-data.server";
 
 // ── L2/L3: queue + fill-time from the REAL trade tape ───────────────────────
@@ -256,6 +257,128 @@ export function scoreMarket(input: MarketScoreInput): MarketScore {
       stability: Math.round(stability * 100),
       patience: Math.round(patience * 100),
     },
+  };
+}
+
+// ── EV-driven quote depth: earn WITHOUT filling ─────────────────────────────
+
+export type DepthCandidate = {
+  depth: number;
+  priceYes: number;
+  priceNo: number;
+  estDailyUsd: number;
+  fillProbability: number;
+  netEV: number;
+};
+
+export type DepthChoice = {
+  /** Ticks BELOW the base (touch-anchored) prices. 0 = quote at the base. */
+  depth: number;
+  ev: QuoteEV;
+  estDailyUsd: number;
+  evaluated: DepthCandidate[];
+};
+
+/**
+ * The mission, made executable: REWARD FARMING wants orders that rest and earn,
+ * not orders that fill. A fill converts a paying quote into inventory risk.
+ *
+ * The base quote (from buildDnQuotes) anchors AT the best bid — the highest
+ * reward score but also the most fillable eligible price. Each tick deeper:
+ *   • reward decays QUADRATICALLY  (S = ((v−s)/v)²  — the official formula)
+ *   • fill risk drops FASTER: the queue ahead grows (everything above us fills
+ *     first) while qualifying taker flow at or below our price shrinks — both
+ *     measured from the live book and the real trade tape, not assumed.
+ *
+ * We evaluate depth 0..maxDepth and keep the argmax of
+ *     netEV = reward-while-resting − P(fill) × flatten-loss.
+ * Ties go DEEPER (safer). Quiet markets pick 0 (nothing to fear, take the full
+ * score); busy books walk down until the fill risk stops paying for itself.
+ */
+export function chooseQuoteDepth(opts: {
+  baseYes: number;
+  baseNo: number;
+  tickYes: number;
+  tickNo: number;
+  maxSpread: number;
+  minSize: number;
+  poolUsdPerDay: number;
+  competingQMin: number;
+  plannedShares: number;
+  bookYes: LiveBook;
+  trades: TradePrint[];
+  yesTokenId: string;
+  ttlMinutes: number;
+  maxDepth?: number;
+  nowMs?: number;
+}): DepthChoice {
+  const maxDepth = Math.max(0, opts.maxDepth ?? 3);
+  const now = opts.nowMs ?? Date.now();
+  const mid =
+    adjustedMidpoint(opts.bookYes.bids, opts.bookYes.asks, opts.minSize) ??
+    opts.bookYes.midpoint;
+  const params: RewardParams = {
+    midYes: mid,
+    maxSpread: opts.maxSpread,
+    minSize: opts.minSize,
+  };
+
+  const evaluated: DepthCandidate[] = [];
+  let best: { cand: DepthCandidate; ev: QuoteEV } | null = null;
+
+  for (let d = 0; d <= maxDepth; d++) {
+    const priceYes = +(opts.baseYes - d * opts.tickYes).toFixed(6);
+    const priceNo = +(opts.baseNo - d * opts.tickNo).toFixed(6);
+    if (priceYes <= opts.tickYes || priceNo <= opts.tickNo) break;
+
+    // Reward at this depth, honestly diluted by the competition.
+    const q = computeQScores(dnQuoteSet(priceYes, priceNo, opts.plannedShares), params);
+    if (!(q.qMin > 0)) break; // fell out of the reward band — deeper is pointless
+    const share = qNormal(q.qMin, opts.competingQMin);
+    const estDailyUsd = opts.poolUsdPerDay * share;
+
+    // Fill risk at this depth, from the REAL book and the REAL tape.
+    const queue = queueAheadOf(opts.bookYes, "BUY", priceYes);
+    const flow = flowPerMinute(opts.trades, opts.yesTokenId, "BUY", priceYes, now);
+    const ev = quoteEV({
+      estDailyRewardUsd: estDailyUsd,
+      expectedFillMinutes: expectedFillMinutes(queue, flow),
+      ttlMinutes: opts.ttlMinutes,
+      spread: opts.bookYes.spread,
+      sizeShares: opts.plannedShares,
+    });
+
+    const cand: DepthCandidate = {
+      depth: d,
+      priceYes,
+      priceNo,
+      estDailyUsd,
+      fillProbability: ev.fillProbability,
+      netEV: ev.netEV,
+    };
+    evaluated.push(cand);
+    // >= so that on a tie the DEEPER (safer) depth wins.
+    if (!best || cand.netEV >= best.cand.netEV) best = { cand, ev };
+  }
+
+  if (!best) {
+    // Nothing evaluable (degenerate) — stay at the base and let downstream
+    // guards decide; zero-EV so callers can see this was a fallback.
+    const ev = quoteEV({
+      estDailyRewardUsd: 0,
+      expectedFillMinutes: Infinity,
+      ttlMinutes: opts.ttlMinutes,
+      spread: opts.bookYes.spread,
+      sizeShares: opts.plannedShares,
+    });
+    return { depth: 0, ev, estDailyUsd: 0, evaluated };
+  }
+
+  return {
+    depth: best.cand.depth,
+    ev: best.ev,
+    estDailyUsd: best.cand.estDailyUsd,
+    evaluated,
   };
 }
 

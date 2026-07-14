@@ -34,7 +34,13 @@ import {
   simulateMakerFillFromTrades,
 } from "./paper-matcher.server";
 import { settleResolvedPositions } from "./paper-settlement.server";
-import { planDnLadder, scoreMarket } from "./quote-strategy";
+import {
+  chooseQuoteDepth,
+  expectedFillMinutes,
+  flowPerMinute,
+  planDnLadder,
+  scoreMarket,
+} from "./quote-strategy";
 
 export type SimpleTickResult = {
   ok: true;
@@ -79,6 +85,8 @@ export type SimpleTickResult = {
   /** Reward USD FORFEITED — a closed day under the $1 min. Real money a real
    *  wallet never receives; the number that exposes a too-small wallet. */
   rewardsForfeited: number;
+  /** Pairs pulled BEFORE a predicted one-sided (adverse) fill could land. */
+  riskRetreats: number;
 };
 
 // ── Tunables (Delta-Neutral reward farming — client V2) ───────────────────
@@ -147,6 +155,16 @@ const ORPHAN_GRACE_MS = 45 * 60_000; // give the resting hedge a real chance
 // trend is real — cap the loss immediately instead of riding it toward $0.
 const ORPHAN_STOP_LOSS = 0.04;
 
+// ── Predict Future Risk (pre-fill retreat) ──────────────────────────────────
+// When the tape says one leg of a resting pair will be reached by taker flow
+// within RETREAT_FILL_ETA_MIN minutes while the other leg is nowhere close
+// (> RETREAT_SAFE_ETA_MIN or no flow at all), the coming fill is one-sided —
+// i.e. ADVERSE — by construction. Pull the pair BEFORE it happens: the next
+// tick re-quotes at the EV-chosen depth, which the same hot flow pushes deeper
+// automatically. Orphan-hedge orders are exempt: we WANT those to fill.
+const RETREAT_FILL_ETA_MIN = 10;
+const RETREAT_SAFE_ETA_MIN = 60;
+
 /** In-process per-user lock so browser + worker + cron cannot double-tick. */
 const userTickLocks = new Map<string, Promise<unknown>>();
 
@@ -186,6 +204,7 @@ async function withUserTickLock<T>(userId: string, fn: () => Promise<T>): Promis
       gasPaid: 0,
       rewardsPaid: 0,
       rewardsForfeited: 0,
+      riskRetreats: 0,
     } as T;
   }
   let release!: () => void;
@@ -474,6 +493,7 @@ async function runSimplePaperTickLocked(
     gasPaid: 0,
     rewardsPaid: 0,
     rewardsForfeited: 0,
+    riskRetreats: 0,
   };
 
   // ── Refresh the markets table from Polymarket (CRITICAL) ──────────────────
@@ -716,6 +736,53 @@ async function runSimplePaperTickLocked(
     }
   }
 
+  // ── RANK MARKETS (professional loop, step 2) ────────────────────────────
+  // The DB query orders by pool size, but pool ≠ quality: a fat pool on a war
+  // market is a trap, and a modest pool with calm books and real competition
+  // can be the best seat in the house. Rank candidates by the computed market
+  // score at a nominal size and consume BEST-FIRST. Vetoed markets sink to the
+  // bottom. The per-wallet gate below stays the authority — it re-scores at the
+  // wallet's ACTUAL size (the $1/day floor depends on size).
+  try {
+    const NOMINAL_RANK_SHARES = 500;
+    const rankOf = new Map<string, number>();
+    for (const m of marketRows) {
+      if (!m.clob_token_id_yes || !m.clob_token_id_no) {
+        rankOf.set(m.id, -1);
+        continue;
+      }
+      const [by, bn] = await Promise.all([
+        bookFor(m.clob_token_id_yes),
+        bookFor(m.clob_token_id_no),
+      ]);
+      if (!by || !bn) {
+        rankOf.set(m.id, -1);
+        continue;
+      }
+      const tape0 = m.condition_id ? await getRecentTrades(m.condition_id) : [];
+      const rms = Number(m.rewards_max_spread ?? 0);
+      const sc = scoreMarket({
+        poolUsdPerDay: Number(m.rewards_daily_rate ?? 0) || 0,
+        maxSpread: rms > 0 ? rms : MAKER_MAX_SPREAD,
+        minSize: Math.max(MIN_QTY_PER_LEG, Number(m.rewards_min_size ?? 0) || 0),
+        bookYes: by,
+        bookNo: bn,
+        trades: tape0,
+        yesTokenId: m.clob_token_id_yes,
+        plannedShares: NOMINAL_RANK_SHARES,
+      });
+      rankOf.set(m.id, sc.veto ? -1 : sc.score);
+    }
+    marketRows.sort((a, b) => (rankOf.get(b.id) ?? -1) - (rankOf.get(a.id) ?? -1));
+    const top = marketRows
+      .slice(0, 5)
+      .map((m) => `"${(m.name ?? "").slice(0, 22)}"=${rankOf.get(m.id)}`)
+      .join("  ");
+    console.log(`[simple-tick] MARKET RANKING top5: ${top}`);
+  } catch (e) {
+    console.warn("[simple-tick] ranking pass skipped:", (e as Error).message);
+  }
+
   // Group open positions per wallet → per market → {yes, no}
   type Pair = { yes?: PosRow; no?: PosRow };
   const posByWallet = new Map<string, Map<string, Pair>>();
@@ -825,18 +892,98 @@ async function runSimplePaperTickLocked(
       }
     }
 
-    // TTL + soft mid-drift cancel-replace: pull stale or drifted quotes.
+    // ELIGIBILITY-driven cancel-replace — the workflow's "Still Reward Eligible?"
+    // check, keyed to the REWARD BAND rather than the book's spread.
+    //
+    // The score decays quadratically with distance from the midpoint and is ZERO
+    // beyond `rewards_max_spread`. So we re-centre only when the order has
+    // decayed to near-worthless (>80% of the band → S < 4% of max). We do NOT
+    // pull an order that is still earning: every cancel-replace forfeits queue
+    // priority and rejoins at the BACK of a queue measured at 14k–676k shares.
+    // The old rule used 2× the book's half-spread — on a tight book that
+    // cancelled fully-eligible orders (burning queue position), and on a wide
+    // one it let orders rest OUTSIDE the band earning zero until the TTL.
     const stillOpen = Number(o.filled) + 1e-9 < Number(o.size);
-    let driftCancel = false;
+    let bandCancel = false;
     if (stillOpen && book) {
       const mid = book.midpoint ?? (book.bestBid + book.bestAsk) / 2;
-      const half = Math.max(0.005, (book.bestAsk - book.bestBid) / 2);
-      if (Math.abs(mid - Number(o.price)) > half * 2) driftCancel = true;
+      const mkt2 = marketById.get(o.market_id);
+      const bandRaw = Number(mkt2?.rewards_max_spread ?? 0);
+      const band = bandRaw > 0 ? bandRaw : MAKER_MAX_SPREAD;
+      if (Math.abs(mid - Number(o.price)) > band * 0.8) bandCancel = true;
     }
-    if (stillOpen && (ageMs > QUOTE_TTL_MS || driftCancel)) {
+    if (stillOpen && (ageMs > QUOTE_TTL_MS || bandCancel)) {
       await sb.from("orders").update({ status: "Cancelled" }).eq("id", o.id);
       o.status = "Cancelled";
       result.cancelled++;
+      console.log(
+        `[simple-tick] CANCEL-REPLACE ${o.outcome} @ $${Number(o.price).toFixed(3)} — ` +
+          (bandCancel ? "drifted out of reward band (earning ~0)" : "TTL expired") +
+          ` order ${o.id.slice(0, 8)}`,
+      );
+    }
+  }
+
+  // ── PREDICT FUTURE RISK (professional loop, step 9): pre-fill retreat ──────
+  // A resting PAIR whose one leg is about to be swept while the other sits far
+  // from any flow is a predicted ORPHAN. Don't wait for it — pull both legs now
+  // and let the next tick re-quote at the EV depth the hot flow will justify.
+  {
+    type LegRef = { orders: OrderRow[]; token: string; price: number };
+    type PairRisk = { walletId: string; marketId: string; yes?: LegRef; no?: LegRef };
+    const restPairs = new Map<string, PairRisk>();
+    for (const o of (restingOrders ?? []) as OrderRow[]) {
+      if (!o.token_id) continue;
+      if (o.status !== "Open" && o.status !== "PartiallyFilled") continue;
+      if (Number(o.size) - Number(o.filled) < 1e-6) continue;
+      const key = `${o.wallet_id}|${o.market_id}`;
+      const cur: PairRisk =
+        restPairs.get(key) ?? { walletId: o.wallet_id, marketId: o.market_id };
+      const sideKey = (o.outcome ?? "").toUpperCase() === "NO" ? "no" : "yes";
+      const ref: LegRef =
+        cur[sideKey] ?? { orders: [], token: o.token_id, price: Number(o.price) };
+      ref.orders.push(o);
+      ref.price = Math.max(ref.price, Number(o.price)); // top rung is the exposed one
+      cur[sideKey] = ref;
+      restPairs.set(key, cur);
+    }
+
+    for (const pr of restPairs.values()) {
+      // Single-leg resting = an orphan hedge. We WANT that fill — never retreat it.
+      if (!pr.yes || !pr.no) continue;
+      const mkt = marketById.get(pr.marketId);
+      if (!mkt?.condition_id) continue;
+      const tape = await getRecentTrades(mkt.condition_id);
+
+      const etaOf = async (leg: LegRef): Promise<number> => {
+        const b = await bookFor(leg.token);
+        if (!b) return Infinity;
+        return expectedFillMinutes(
+          queueAheadOf(b, "BUY", leg.price),
+          flowPerMinute(tape, leg.token, "BUY", leg.price),
+        );
+      };
+      const etaYes = await etaOf(pr.yes);
+      const etaNo = await etaOf(pr.no);
+      const hot = Math.min(etaYes, etaNo);
+      const cold = Math.max(etaYes, etaNo);
+
+      if (hot < RETREAT_FILL_ETA_MIN && (!Number.isFinite(cold) || cold > RETREAT_SAFE_ETA_MIN)) {
+        for (const leg of [pr.yes, pr.no]) {
+          for (const o of leg.orders) {
+            await sb.from("orders").update({ status: "Cancelled" }).eq("id", o.id);
+            o.status = "Cancelled";
+            result.cancelled++;
+          }
+        }
+        result.riskRetreats++;
+        console.log(
+          `[simple-tick] RISK RETREAT: ~${hot.toFixed(1)}min to one-sided fill on ` +
+            `${etaYes < etaNo ? "YES" : "NO"} (other leg ${
+              Number.isFinite(cold) ? `${cold.toFixed(0)}min` : "∞"
+            }) — pulled the pair before the orphan happened`,
+        );
+      }
     }
   }
 
@@ -1485,14 +1632,50 @@ async function runSimplePaperTickLocked(
         result.skipped++;
         continue;
       }
+      // ── EV depth selection: the mission is to EARN WITHOUT FILLING ────────
+      // buildDnQuotes anchors at the best bid — max reward score, but also the
+      // most fillable eligible price. Evaluate resting 0–3 ticks deeper using
+      // the REAL tape (fill pressure) and REAL queue: keep the depth where
+      // reward-while-resting minus P(fill)×flatten-loss is highest. Quiet books
+      // stay at the touch; busy books step down out of the line of fire.
+      const depthPick = chooseQuoteDepth({
+        baseYes: qY.price,
+        baseNo: qN.price,
+        tickYes: tickY,
+        tickNo: tickN,
+        maxSpread,
+        minSize,
+        poolUsdPerDay: Number(m.rewards_daily_rate ?? 0) || 0,
+        competingQMin: mq.competingQMin,
+        plannedShares: qY.size,
+        bookYes: bookY,
+        trades: tape,
+        yesTokenId: m.clob_token_id_yes,
+        ttlMinutes: QUOTE_TTL_MS / 60_000,
+      });
+      let topYes = +(qY.price - depthPick.depth * tickY).toFixed(6);
+      let topNo = +(qN.price - depthPick.depth * tickN).toFixed(6);
+      // Never let depth selection walk a leg out of the tradable band.
+      if (topYes < MID_MIN || topNo < MID_MIN) {
+        topYes = qY.price;
+        topNo = qN.price;
+      }
+      if (depthPick.depth > 0) {
+        console.log(
+          `[simple-tick] EV DEPTH ${depthPick.depth} tick(s) below touch — ` +
+            `pFill ${(depthPick.ev.fillProbability * 100).toFixed(0)}% ` +
+            `est $${depthPick.estDailyUsd.toFixed(2)}/day netEV $${depthPick.ev.netEV.toFixed(3)}`,
+        );
+      }
+
       // ── L13 multi-level ladder: split the pair across price levels ────────
       // Deeper-heavy (spec: 500 @ best, 1000 @ −1, 1500 @ −2): deeper rungs
       // survive mid-drift and absorb adverse sweeps with less size up front.
       // Every rung keeps IDENTICAL qty on both legs — each is delta-neutral.
       const ladderPlan = planDnLadder({
         qtyPerLeg: qY.size,
-        topYes: qY.price,
-        topNo: qN.price,
+        topYes,
+        topNo,
         tickYes: tickY,
         tickNo: tickN,
         minPerLevel: minSize,
@@ -1751,7 +1934,8 @@ async function runSimplePaperTickLocked(
   console.log(
     `[simple-tick] user=${userId.slice(0, 8)} wallets=${wallets.length} ` +
       `quoted=${result.quoted} makerFills=${result.makerFills} exits=${result.exits} ` +
-      `rehedges=${result.rehedges} emergencyFlat=${result.emergencyFlattens} riskHalts=${result.riskHalts} ` +
+      `rehedges=${result.rehedges} emergencyFlat=${result.emergencyFlattens} ` +
+      `riskRetreats=${result.riskRetreats} riskHalts=${result.riskHalts} ` +
       `HEDGED_NEVER_LOSE=${result.hedgedNeverLoseMarkets} DIRECTIONAL=${result.directionalMarkets} ` +
       `cancelled=${result.cancelled} resting=${result.resting} skipped=${result.skipped} ` +
       `| scan=${result.scanned} held=${result.held} booksReal=${result.booksReal} ` +

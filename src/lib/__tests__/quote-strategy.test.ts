@@ -7,6 +7,7 @@ import {
   quoteEV,
   scoreMarket,
   planDnLadder,
+  chooseQuoteDepth,
 } from "../quote-strategy";
 import type { LiveBook, TradePrint } from "../market-data.server";
 
@@ -226,6 +227,94 @@ test("each rung is itself delta-neutral (identical qty both legs by shape)", () 
     minPerLevel: 200,
   });
   for (const l of lv) assert.ok(typeof l.qty === "number" && l.qty > 0);
+});
+
+// ── EV depth selection: earn WITHOUT filling ────────────────────────────────
+
+const depthBase = {
+  baseYes: 0.5,
+  baseNo: 0.49,
+  tickYes: 0.01,
+  tickNo: 0.01,
+  maxSpread: 0.05,
+  minSize: 5,
+  poolUsdPerDay: 300,
+  competingQMin: 100,
+  plannedShares: 100,
+  yesTokenId: YES,
+  ttlMinutes: 360,
+  nowMs: NOW,
+};
+
+test("DEPTH: quiet market (no taker flow) → quote at the base for max reward", () => {
+  const pick = chooseQuoteDepth({
+    ...depthBase,
+    bookYes: book([[0.5, 300]], [[0.52, 300]]),
+    trades: [], // nobody is trading — nothing to fear
+  });
+  assert.equal(pick.depth, 0, "no fill risk → take the full score at the touch");
+  assert.equal(pick.ev.fillProbability, 0);
+});
+
+test("DEPTH: heavy sell flow hammering the touch → step DEEPER out of the fire", () => {
+  // Thin queue at the touch + relentless sell flow at/below 0.50: a bid at the
+  // base is nearly certain to fill (inventory risk, reward stops). One tick
+  // down, the queue ahead grows by the whole touch level and the flow that can
+  // reach us shrinks to a trickle.
+  const pick = chooseQuoteDepth({
+    ...depthBase,
+    bookYes: book(
+      [
+        [0.5, 40], // thin touch — barely any queue protecting the base price
+        [0.49, 50_000],
+        [0.48, 60_000],
+      ],
+      [[0.52, 300]],
+    ),
+    trades: [
+      sell(0.5, 4000, 60),
+      sell(0.5, 4000, 30),
+      sell(0.5, 3000, 5), // ~180/min at the touch, none printing deeper
+    ],
+  });
+  assert.ok(pick.depth >= 1, `busy touch must push us deeper, got depth ${pick.depth}`);
+  const d0 = pick.evaluated.find((c) => c.depth === 0)!;
+  const chosen = pick.evaluated.find((c) => c.depth === pick.depth)!;
+  assert.ok(d0.fillProbability > chosen.fillProbability, "deeper = less likely to fill");
+  assert.ok(chosen.netEV >= d0.netEV, "and the EV agrees");
+});
+
+test("DEPTH: reward decays with depth (quadratic score), risk decays too", () => {
+  const pick = chooseQuoteDepth({
+    ...depthBase,
+    bookYes: book(
+      [
+        [0.5, 40],
+        [0.49, 50_000],
+      ],
+      [[0.52, 300]],
+    ),
+    trades: [sell(0.5, 4000, 30)],
+  });
+  for (let i = 1; i < pick.evaluated.length; i++) {
+    assert.ok(
+      pick.evaluated[i].estDailyUsd <= pick.evaluated[i - 1].estDailyUsd + 1e-9,
+      "deeper rungs must never claim MORE reward",
+    );
+  }
+});
+
+test("DEPTH: never walks out of the reward band", () => {
+  const pick = chooseQuoteDepth({
+    ...depthBase,
+    maxSpread: 0.02, // tiny band: base is already near the edge
+    bookYes: book([[0.5, 40]], [[0.52, 300]]),
+    trades: [sell(0.5, 5000, 10)],
+    maxDepth: 10,
+  });
+  for (const c of pick.evaluated) {
+    assert.ok(c.estDailyUsd > 0, "every evaluated depth must still be earning");
+  }
 });
 
 let failed = 0;
