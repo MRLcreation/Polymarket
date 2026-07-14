@@ -1,0 +1,318 @@
+// Professional reward-farming strategy brain — pure math, no I/O.
+//
+// Implements the decision core of the 18-level architecture:
+//   L1  Market Discovery : scoreMarket() — quality score + HARD VETOES
+//   L2-3 Queue/Fill      : flowPerMinute(), expectedFillMinutes()
+//   L5-6 Fill/Snapshot EV: quoteEV() — snapshots earned vs adverse loss risked
+//   L13 Multi-level      : planDnLadder() — spec-shaped, min-size aware
+//
+// Two vetoes the original spec is missing, both measured on live Polymarket:
+//
+//   THE $1/DAY FLOOR. Polymarket pays NOTHING for a day under $1, and it does
+//   not roll over. Capital split across ten sub-$1/day markets earns exactly
+//   zero from all ten. A market must clear the floor AT OUR SIZE or it is not
+//   a market — it is decoration.
+//
+//   THE EMPTY-BAND TRAP. A fat pool with ZERO qualifying competing makers is
+//   not free money — it is every professional refusing the risk. Measured live:
+//   a $1,000/day pool on a war market with $163 of in-band depth and not one
+//   order meeting min_size. The empty band IS the market pricing the danger.
+//   Zero competition on a paying pool is a danger signal, never an opportunity.
+import {
+  adjustedMidpoint,
+  competingQMin,
+  computeQScores,
+  dnQuoteSet,
+  qNormal,
+  MIN_DAILY_PAYOUT_USD,
+  type RewardParams,
+} from "./reward-engine";
+import type { LiveBook, TradePrint } from "./market-data.server";
+
+// ── L2/L3: queue + fill-time from the REAL trade tape ───────────────────────
+
+/** Taker flow (shares/min) that would hit a resting order at `limitPrice`.
+ *  For a BUY that is SELL prints at or below the limit; measured over the span
+ *  of the tape we actually have. Returns 0 when the tape shows none. */
+export function flowPerMinute(
+  trades: TradePrint[],
+  tokenId: string,
+  side: "BUY" | "SELL",
+  limitPrice: number,
+  nowMs = Date.now(),
+): number {
+  let vol = 0;
+  let oldest = nowMs;
+  for (const t of trades) {
+    if (t.asset !== tokenId) continue;
+    if (t.timestampMs < oldest) oldest = t.timestampMs;
+    const hits =
+      side === "BUY"
+        ? t.side === "SELL" && t.price <= limitPrice + 1e-9
+        : t.side === "BUY" && t.price >= limitPrice - 1e-9;
+    if (hits) vol += t.size;
+  }
+  const windowMin = Math.max(1, (nowMs - oldest) / 60_000);
+  return vol / windowMin;
+}
+
+/** Minutes until incoming flow chews through the queue ahead of us.
+ *  Infinity when there is no qualifying flow — the honest answer for a market
+ *  where nobody is trading into our side. */
+export function expectedFillMinutes(queueAhead: number, flowPerMin: number): number {
+  if (!(flowPerMin > 0)) return Infinity;
+  return Math.max(0, queueAhead) / flowPerMin;
+}
+
+// ── L5/L6: expected value of ONE candidate quote ────────────────────────────
+
+export type QuoteEV = {
+  /** Minutes the quote is expected to survive (fill or TTL, whichever first). */
+  expectedLifetimeMin: number;
+  /** Reward snapshots ≈ 1/min on Polymarket. */
+  expectedSnapshots: number;
+  /** $ earned from rewards over the expected lifetime. */
+  expectedRewardUsd: number;
+  /** Probability the quote fills within the TTL (crude linear hazard). */
+  fillProbability: number;
+  /** $ lost if filled adversely and flattened: ~half the spread × size. */
+  adverseLossUsd: number;
+  /** The number that decides: reward − pFill × adverseLoss. */
+  netEV: number;
+};
+
+/**
+ * The spec's Quote A vs Quote B, made precise:
+ *   A: 18% fill, $0.80 reward, $0.04 loss → EV ≈ +$0.79   ← better
+ *   B: 75% fill, $0.20 reward, $0.30 loss → EV ≈ −$0.03
+ * The best quote is NOT the one most likely to fill — for a reward farmer a
+ * fill is usually the bad outcome. We are paid to rest, not to trade.
+ */
+export function quoteEV(opts: {
+  /** Honest $/day this quote earns while resting (pool × our pro-rata share). */
+  estDailyRewardUsd: number;
+  expectedFillMinutes: number;
+  ttlMinutes: number;
+  /** Book spread on this leg — the bound on a flatten loss. */
+  spread: number;
+  sizeShares: number;
+}): QuoteEV {
+  const ttl = Math.max(1, opts.ttlMinutes);
+  const fillMin = Math.max(0.01, opts.expectedFillMinutes);
+  const expectedLifetimeMin = Math.min(ttl, fillMin);
+  const expectedSnapshots = Math.floor(expectedLifetimeMin);
+  const expectedRewardUsd = opts.estDailyRewardUsd * (expectedLifetimeMin / 1440);
+  const fillProbability = Number.isFinite(fillMin) ? Math.min(1, ttl / fillMin) : 0;
+  // If filled, the fill was adverse more often than not (that is what being a
+  // maker means); bound the loss at the grace-policy flatten: ~half the spread.
+  const adverseLossUsd = (Math.max(0, opts.spread) / 2) * opts.sizeShares;
+  const netEV = expectedRewardUsd - fillProbability * adverseLossUsd;
+  return {
+    expectedLifetimeMin,
+    expectedSnapshots,
+    expectedRewardUsd,
+    fillProbability,
+    adverseLossUsd,
+    netEV,
+  };
+}
+
+// ── L1: Market Discovery — quality score with hard vetoes ───────────────────
+
+export type MarketScoreInput = {
+  /** Market's daily reward pool in USD (rewards_daily_rate). */
+  poolUsdPerDay: number;
+  /** rewards_max_spread in PRICE units (0.035 = 3.5¢). */
+  maxSpread: number;
+  /** rewards_min_size (shares). */
+  minSize: number;
+  bookYes: LiveBook;
+  bookNo: LiveBook;
+  /** Recent tape for the market (both tokens). */
+  trades: TradePrint[];
+  yesTokenId: string;
+  /** Shares per leg we intend to quote. */
+  plannedShares: number;
+  nowMs?: number;
+};
+
+export type MarketScore = {
+  /** 0–100. Zero when vetoed. */
+  score: number;
+  /** Human-readable reason this market must NOT be traded, or null. */
+  veto: string | null;
+  /** Honest $/day at our size, after the pro-rata denominator. */
+  estDailyUsd: number;
+  /** Our modelled pro-rata share, 0..1. */
+  estShare: number;
+  competingQMin: number;
+  /** Taker flow into a bid at the YES touch, shares/min (fill pressure). */
+  flowPerMin: number;
+  components: {
+    efficiency: number;
+    validation: number;
+    stability: number;
+    patience: number;
+  };
+};
+
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+
+export function scoreMarket(input: MarketScoreInput): MarketScore {
+  const now = input.nowMs ?? Date.now();
+  const zero = (veto: string): MarketScore => ({
+    score: 0,
+    veto,
+    estDailyUsd: 0,
+    estShare: 0,
+    competingQMin: 0,
+    flowPerMin: 0,
+    components: { efficiency: 0, validation: 0, stability: 0, patience: 0 },
+  });
+
+  if (!(input.poolUsdPerDay > 0)) return zero("no reward pool");
+  if (!(input.maxSpread > 0)) return zero("no reward band");
+
+  const mid =
+    adjustedMidpoint(input.bookYes.bids, input.bookYes.asks, input.minSize) ??
+    input.bookYes.midpoint;
+  if (!(mid > 0 && mid < 1)) return zero("degenerate book");
+
+  const params: RewardParams = { midYes: mid, maxSpread: input.maxSpread, minSize: input.minSize };
+  const competing = competingQMin(input.bookYes, input.bookNo, params);
+
+  // VETO: the empty-band trap. A paying pool nobody will quote is professionals
+  // refusing the risk — the reward exists BECAUSE the danger does.
+  if (!(competing > 0)) {
+    return zero("EMPTY REWARD BAND on a paying pool — pros refused this risk; so do we");
+  }
+
+  // Our planned two-sided quote at half the band (the tick quotes at the bid,
+  // which is usually tighter — this is the conservative estimate).
+  const halfBand = input.maxSpread / 2;
+  const ours = computeQScores(
+    dnQuoteSet(mid - halfBand, 1 - mid - halfBand, input.plannedShares),
+    params,
+  );
+  const share = qNormal(ours.qMin, competing);
+  const estDailyUsd = input.poolUsdPerDay * share;
+
+  // VETO: the $1/day floor. Under it, Polymarket pays exactly zero — forever.
+  if (estDailyUsd < MIN_DAILY_PAYOUT_USD) {
+    return {
+      ...zero(
+        `under the $${MIN_DAILY_PAYOUT_USD}/day floor at our size ` +
+          `($${estDailyUsd.toFixed(2)}/day) — pays ZERO; concentrate capital or skip`,
+      ),
+      estDailyUsd,
+      estShare: share,
+      competingQMin: competing,
+    };
+  }
+
+  // Components, each 0..1 --------------------------------------------------
+  // Efficiency: honest reward per dollar locked (~$1/set per share pair).
+  const capital = Math.max(1, input.plannedShares);
+  const apy = (estDailyUsd * 365) / capital;
+  const efficiency = clamp01(apy / 0.25); // 25%+ APY = full marks
+
+  // Validation: qualifying competition proves professionals accept the risk.
+  // Log-scaled; ~50k score-units of competing Q_min = full marks.
+  const validation = clamp01(Math.log10(competing + 1) / Math.log10(50_000));
+
+  // Stability: realized price range on the tape, relative to mid.
+  const prices = input.trades
+    .filter((t) => t.asset === input.yesTokenId)
+    .map((t) => t.price);
+  let stability = 0.5; // no tape → neutral, not perfect
+  if (prices.length >= 3) {
+    const range = Math.max(...prices) - Math.min(...prices);
+    stability = clamp01(1 - range / Math.max(0.01, mid) / 0.05); // 5% range → 0
+  }
+
+  // Patience: how long a bid at the touch survives before flow reaches it.
+  // Slow fills are GOOD for a farmer. ≥6h expected fill = full marks.
+  const queue = input.bookYes.bids
+    .filter((l) => l.price >= input.bookYes.bestBid - 1e-9)
+    .reduce((a, l) => a + l.size, 0);
+  const flow = flowPerMinute(input.trades, input.yesTokenId, "BUY", input.bookYes.bestBid, now);
+  const fillMin = expectedFillMinutes(queue, flow);
+  const patience = Number.isFinite(fillMin) ? clamp01(fillMin / 360) : 1;
+
+  const score = Math.round(
+    100 * (0.35 * efficiency + 0.2 * validation + 0.25 * stability + 0.2 * patience),
+  );
+
+  return {
+    score,
+    veto: null,
+    estDailyUsd,
+    estShare: share,
+    competingQMin: competing,
+    flowPerMin: flow,
+    components: {
+      efficiency: Math.round(efficiency * 100),
+      validation: Math.round(validation * 100),
+      stability: Math.round(stability * 100),
+      patience: Math.round(patience * 100),
+    },
+  };
+}
+
+// ── L13: multi-level DN ladder ──────────────────────────────────────────────
+
+export type LadderLevel = { priceYes: number; priceNo: number; qty: number };
+
+/**
+ * Split one DN pair across up to `maxLevels` price levels, DEEPER-HEAVY per the
+ * spec (500 @ best, 1000 @ −1 tick, 1500 @ −2 ticks). Deeper levels survive
+ * mid-drift (staying reward-eligible longer) and absorb adverse sweeps with
+ * less size at the front — smoother fills, smaller inventory shock.
+ *
+ * Every level must independently meet `minPerLevel` (Polymarket scores each
+ * ORDER against min_incentive_size). When qty can't support the full ladder,
+ * levels collapse from the front until each survivor qualifies.
+ *
+ * Both legs keep IDENTICAL qty per level — each rung is itself delta-neutral.
+ */
+export function planDnLadder(opts: {
+  qtyPerLeg: number;
+  topYes: number;
+  topNo: number;
+  tickYes: number;
+  tickNo: number;
+  minPerLevel: number;
+  maxLevels?: number;
+  /** Front-to-back size split; spec-shaped default. */
+  weights?: number[];
+}): LadderLevel[] {
+  const maxLevels = Math.max(1, opts.maxLevels ?? 3);
+  const weights = opts.weights ?? [0.2, 0.3, 0.5];
+  const { qtyPerLeg, topYes, topNo, tickYes, tickNo, minPerLevel } = opts;
+  if (!(qtyPerLeg >= minPerLevel)) return [];
+
+  // Try N levels, N-1, ... 1 until every level meets the per-order minimum and
+  // every price stays positive.
+  for (let n = Math.min(maxLevels, weights.length); n >= 1; n--) {
+    const w = weights.slice(-n); // keep the deep-heavy tail of the split
+    const wSum = w.reduce((a, b) => a + b, 0);
+    const sizes = w.map((x) => Math.floor((qtyPerLeg * x) / wSum));
+    // Put rounding remainder on the deepest (largest) level.
+    sizes[sizes.length - 1] += qtyPerLeg - sizes.reduce((a, b) => a + b, 0);
+
+    const levels: LadderLevel[] = [];
+    let ok = true;
+    for (let i = 0; i < n; i++) {
+      const priceYes = +(topYes - i * tickYes).toFixed(6);
+      const priceNo = +(topNo - i * tickNo).toFixed(6);
+      const qty = +sizes[i].toFixed(2);
+      if (qty < minPerLevel || priceYes <= tickYes || priceNo <= tickNo) {
+        ok = false;
+        break;
+      }
+      levels.push({ priceYes, priceNo, qty });
+    }
+    if (ok) return levels;
+  }
+  return [{ priceYes: topYes, priceNo: topNo, qty: +qtyPerLeg.toFixed(2) }];
+}

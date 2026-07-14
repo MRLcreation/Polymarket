@@ -18,7 +18,6 @@ import {
   RiskEngine,
   StrategyEngine,
 } from "./services";
-import { computeReward } from "./reward-engine";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -47,7 +46,16 @@ const EASY_FILLS = process.env.SIM_EASY_FILLS === "true";
 // SIMPLE instant-pair engine: buy YES+NO at MARKET (taker at the real ask) the
 // moment the pair costs ≤ this — like pressing Buy in the Polymarket widget.
 // 0.999 → every pair locks ≥ 0.1% profit at the $1.00 merge; never a loss.
-const PAIR_ENTRY_MAX = 1.1;
+// MUST stay strictly below 1.00: a complete set redeems for exactly $1.00, so
+// paying more than $1.00 for one is a GUARANTEED loss of the difference. This
+// was 1.1 — it bought sets for up to $1.10 and merged them for $1.00, losing
+// 10¢ each, under a comment claiming it "locks profit". 0.999 → every pair
+// locks ≥ 0.1% at the merge.
+//
+// Expect this path to almost never fire against a real book, and that is the
+// CORRECT outcome: arbitrage bots keep askYes + askNo above $1.00 at all times,
+// which is precisely why the complete-set arb cannot simply be taken.
+const PAIR_ENTRY_MAX = 0.999;
 // ── Tunable defaults (overridable per wallet via strategy_settings) ──
 // Markets quoted per wallet per tick.
 const DEFAULT_TOP_K = 5;

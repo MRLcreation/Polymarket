@@ -20,9 +20,21 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
-import { getLiveBook, getTickSize, type LiveBook } from "./market-data.server";
+import {
+  floorToTick,
+  getLiveBook,
+  getRecentTrades,
+  getTickSize,
+  type LiveBook,
+} from "./market-data.server";
 import { buildDnQuotes } from "./dn-strategy";
-import { simulateFill } from "./paper-matcher.server";
+import {
+  queueAheadOf,
+  simulateFill,
+  simulateMakerFillFromTrades,
+} from "./paper-matcher.server";
+import { settleResolvedPositions } from "./paper-settlement.server";
+import { planDnLadder, scoreMarket } from "./quote-strategy";
 
 export type SimpleTickResult = {
   ok: true;
@@ -51,6 +63,22 @@ export type SimpleTickResult = {
   directionalMarkets: number;
   bestSetPrice: number | null;
   bestName: string | null;
+  // ── Settlement: the only numbers that prove the strategy made money ──────
+  /** Positions redeemed this tick because their market RESOLVED. */
+  settled: number;
+  /** Of those, tokens that redeemed at $1.00. */
+  settledWins: number;
+  /** Of those, tokens that redeemed at $0.00 — the real, realized losses. */
+  settledLosses: number;
+  /** Net realized P&L from settlement, after gas. Can and should go negative. */
+  realizedPnl: number;
+  /** Polygon gas paid to redeem. */
+  gasPaid: number;
+  /** Reward USD actually paid out — a closed day that reached Polymarket's $1 min. */
+  rewardsPaid: number;
+  /** Reward USD FORFEITED — a closed day under the $1 min. Real money a real
+   *  wallet never receives; the number that exposes a too-small wallet. */
+  rewardsForfeited: number;
 };
 
 // ── Tunables (Delta-Neutral reward farming — client V2) ───────────────────
@@ -70,6 +98,13 @@ const MAKER_MAX_SPREAD = 0.06;
 const MIN_HOLD_MS = 30 * 60_000;
 // Maker pair-quotes to post per wallet per tick.
 const MAX_QUOTES_PER_TICK = 3;
+// Market Discovery gate (quote-strategy.ts): markets scoring below this are not
+// traded at all. Vetoed markets (empty reward band, under the $1/day floor) are
+// refused regardless of score.
+const MIN_MARKET_SCORE = 35;
+// Multi-level quoting: split each DN pair across up to this many price levels,
+// deeper-heavy, every level meeting the market's min_incentive_size.
+const QUOTE_LADDER_LEVELS = 3;
 // Engine tick cadence in seconds. Reward accrual pro-rates the market's daily
 // rate over exactly this window per tick, so it MUST match how often the tick
 // actually runs (background worker + worker-loop). Passing a larger value than
@@ -77,16 +112,40 @@ const MAX_QUOTES_PER_TICK = 3;
 export { PAPER_TICK_INTERVAL_SEC } from "./tick-config";
 import { PAPER_TICK_INTERVAL_SEC } from "./tick-config";
 
-// Rest longer so rewards accrue (maker must rest on book). Cancel-replace
-// after this window if not filled; re-quote at drifted bid next tick.
-const QUOTE_TTL_MS = 10 * 60_000; // 10 minutes
+// How long a maker quote is allowed to REST before we cancel-replace it.
+//
+// This was 10 MINUTES, and it is why paper never filled a single order.
+//
+// Measured on live Polymarket books: a bid resting at the touch sits behind a
+// queue of 14,000–676,000 shares, while real sell flow into that bid runs at
+// 0–700 shares/min. Median TIME-TO-FILL is ~557 minutes — over NINE HOURS.
+// Cancelling after 10 minutes destroys the order roughly 55x before it could
+// ever reach the front of the queue. The engine was quoting into the void.
+//
+// This is also why liquidity-reward farming works at all: you are paid to rest
+// in the book precisely BECAUSE you almost never get filled. Resting is the
+// product, not a side effect — so the TTL must be measured in hours, not minutes.
+const QUOTE_TTL_MS = 6 * 60 * 60_000; // 6 hours
 // Extreme-odds band: skip quoting / entry outside this midpoint range.
 // Aligns with algo doc "stop quoting at extreme odds" (stricter than 0.05–0.95).
 const MID_MIN = 0.15;
 const MID_MAX = 0.85;
-// Client #1: always hedged. Grace is ZERO for flatten decision after re-hedge
-// attempt in the same tick. (Tick interval is the only delay — seconds, not minutes.)
-const ORPHAN_FLATTEN_MS = 0;
+// ── Orphan policy ───────────────────────────────────────────────────────────
+// Zero-grace flatten (the old ORPHAN_FLATTEN_MS = 0) turned EVERY fill into a
+// guaranteed realized loss: a maker fill only happens when the market trades
+// through our price, so the bid we'd flatten into is below our cost by
+// construction — and the handler flattened the same tick, then ALSO cancelled
+// the sibling resting bid that was the hedge. Measured median time-to-fill for
+// a bid at the touch is ~9 HOURS; a zero-grace rule means the hedge can never
+// complete. Loss on every fill, and permanently empty position panels.
+//
+// New policy: keep the sibling hedge RESTING (it fills on mean-reversion,
+// completing the set below $1 → locked profit), hold the orphan inside a grace
+// window, and flatten only when the grace expires or a hard stop is hit.
+const ORPHAN_GRACE_MS = 45 * 60_000; // give the resting hedge a real chance
+// Hard stop while waiting: if the orphan's bid falls this far below cost, the
+// trend is real — cap the loss immediately instead of riding it toward $0.
+const ORPHAN_STOP_LOSS = 0.04;
 
 /** In-process per-user lock so browser + worker + cron cannot double-tick. */
 const userTickLocks = new Map<string, Promise<unknown>>();
@@ -120,6 +179,13 @@ async function withUserTickLock<T>(userId: string, fn: () => Promise<T>): Promis
       directionalMarkets: 0,
       bestSetPrice: null,
       bestName: null,
+      settled: 0,
+      settledWins: 0,
+      settledLosses: 0,
+      realizedPnl: 0,
+      gasPaid: 0,
+      rewardsPaid: 0,
+      rewardsForfeited: 0,
     } as T;
   }
   let release!: () => void;
@@ -151,6 +217,8 @@ type MarketRow = {
   id: string;
   name: string;
   midpoint: number | null;
+  /** Polymarket conditionId — the key for the public trade tape. */
+  condition_id: string | null;
   clob_token_id_yes: string | null;
   clob_token_id_no: string | null;
   volume_24h: number | null;
@@ -399,6 +467,13 @@ async function runSimplePaperTickLocked(
     directionalMarkets: 0,
     bestSetPrice: null,
     bestName: null,
+    settled: 0,
+    settledWins: 0,
+    settledLosses: 0,
+    realizedPnl: 0,
+    gasPaid: 0,
+    rewardsPaid: 0,
+    rewardsForfeited: 0,
   };
 
   // ── Refresh the markets table from Polymarket (CRITICAL) ──────────────────
@@ -475,6 +550,47 @@ async function runSimplePaperTickLocked(
     .in("wallet_id", walletIds)
     .neq("mode", "delta_neutral");
 
+  // ── SETTLEMENT: resolved markets redeem (winner $1.00, loser $0.00) ────────
+  // Runs FIRST, before the risk gate, so realized losses can actually trip the
+  // daily-loss halt. Without this, a losing leg just sits open forever and the
+  // loss never appears anywhere — which is why paper only ever went up.
+  try {
+    const settlement = await settleResolvedPositions(sb, walletIds);
+    result.settled = settlement.settled;
+    result.settledWins = settlement.wins;
+    result.settledLosses = settlement.losses;
+    result.realizedPnl = settlement.realizedPnl;
+    result.gasPaid = settlement.gasPaid;
+    if (settlement.settled > 0) {
+      // Balances moved — refresh the local copies before anything spends them.
+      const { data: fresh } = await sb
+        .from("wallets")
+        .select("id,balance_usdc")
+        .in("id", walletIds);
+      const freshById = new Map((fresh ?? []).map((w) => [w.id, Number(w.balance_usdc ?? 0)]));
+      for (const w of wallets) {
+        const b = freshById.get(w.id);
+        if (b != null) w.balance_usdc = b;
+      }
+    }
+  } catch (e) {
+    console.warn("[simple-tick] settlement skipped:", (e as Error).message);
+  }
+
+  // ── REWARD PAYOUT: Polymarket's $1.00 daily minimum ───────────────────────
+  // Runs BEFORE today's samples accrue, so it only ever judges a CLOSED UTC day.
+  // A day that earned under $1 pays NOTHING and does not roll over. Model it, or
+  // paper quietly banks money a real wallet would never have received.
+  try {
+    const { settleDailyRewards } = await import("./reward-accrual.server");
+    for (const p of await settleDailyRewards(sb, walletIds)) {
+      result.rewardsPaid = +(result.rewardsPaid + p.paid).toFixed(6);
+      result.rewardsForfeited = +(result.rewardsForfeited + p.forfeited).toFixed(6);
+    }
+  } catch (e) {
+    console.warn("[simple-tick] reward payout skipped:", (e as Error).message);
+  }
+
   // ── RISK GATE: daily loss → halt engine + cancel resting (no new risk) ───
   const dayStart = new Date();
   dayStart.setUTCHours(0, 0, 0, 0);
@@ -536,7 +652,9 @@ async function runSimplePaperTickLocked(
   // ── Load candidate markets (rewards-eligible mid-band only) ─────────────
   const freshCutoff = new Date(Date.now() - 6 * 60 * 60_000).toISOString(); // 6h
   const rewardCols =
-    "id,name,midpoint,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size";
+    // condition_id is required to pull the market's TRADE TAPE — the only source
+    // that shows what actually fills a resting order (see paper-matcher).
+    "id,name,midpoint,condition_id,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size";
   const filtered = (cols: string, requireFresh: boolean) => {
     let q = sb
       .from("markets")
@@ -639,7 +757,7 @@ async function runSimplePaperTickLocked(
     filledMarketByWallet.get(walletId)!.add(marketId);
   };
 
-  // ── PHASE 0: RECONCILE resting maker orders (honest strictCross fills) ────
+  // ── PHASE 0: RECONCILE resting maker orders from the TRADE TAPE ───────────
   const { data: restingOrders } = await sb
     .from("orders")
     .select(
@@ -659,26 +777,46 @@ async function runSimplePaperTickLocked(
     const ageMs = now0 - new Date(o.created_at).getTime();
 
     if (book) {
-      const sim = simulateFill({
+      // MAKER reconcile, driven by the TRADE TAPE — not the book.
+      //
+      // A resting bid is hit by a taker who SELLS into it. That taker removes
+      // liquidity and never appears in the book, so a book snapshot cannot tell
+      // us anything about our fills (the old strictCross model filled 0 of 55
+      // live books). The public trade tape can: our BUY at L is filled by SELL
+      // prints at price <= L, minus whatever queue was ahead of us. And a maker
+      // fills at HIS OWN LIMIT — never at the book's better price, which would
+      // be phantom improvement no resting order ever receives.
+      const limitPrice = Number(o.price);
+      const mkt = marketById.get(o.market_id);
+      const trades = mkt?.condition_id ? await getRecentTrades(mkt.condition_id) : [];
+
+      const sim = simulateMakerFillFromTrades({
         side: "BUY",
-        limitPrice: Number(o.price),
-        size: remaining,
-        book,
-        strictCross: true,
+        limitPrice,
+        tokenId: o.token_id,
+        orderSize: Number(o.size),
+        alreadyFilled: Number(o.filled),
+        placedAtMs: new Date(o.created_at).getTime(),
+        trades,
+        queueAhead: queueAheadOf(book, "BUY", limitPrice),
       });
+
       if (sim.filledSize > 0) {
-        const cost = sim.filledSize * sim.vwap;
+        const fillQty = Math.min(sim.filledSize, remaining);
+        const cost = fillQty * sim.price;
         const have = cash.get(o.wallet_id) ?? 0;
         if (cost <= have + 1e-9) {
-          const r = await fillRestingSlice(sb, o, sim.filledSize, sim.vwap);
+          const r = await fillRestingSlice(sb, o, fillQty, sim.price);
           if (r.ok) {
             cash.set(o.wallet_id, have - cost);
             result.makerFills++;
             result.fills++;
-            o.filled = +(Number(o.filled) + sim.filledSize).toFixed(4);
+            o.filled = +(Number(o.filled) + fillQty).toFixed(4);
             addFilled(o.wallet_id, o.market_id);
             console.log(
-              `[simple-tick] MAKER FILL: ${sim.filledSize} ${o.outcome} @ $${sim.vwap} (order ${o.id.slice(0, 8)})`,
+              `[simple-tick] MAKER FILL: ${fillQty} ${o.outcome} @ $${sim.price} (own limit) ` +
+                `— ${sim.prints} prints, ${sim.qualifyingVolume} sh traded into us, ` +
+                `order ${o.id.slice(0, 8)}`,
             );
           } else {
             console.warn("[simple-tick] maker fill settle failed:", r.error);
@@ -743,12 +881,19 @@ async function runSimplePaperTickLocked(
     }
   }
 
-  // ── PHASE 1: orphans → re-hedge or flatten; complete sets → never-lose TP ─
-  // HARD RULE: one-sided = directional. Never "hold at cost" as a strategy.
-  // True never-lose only applies to COMPLETE sets below (cost < $1/set).
+  // ── PHASE 1: orphans → heal, hold, or flatten; complete sets → never-lose TP ─
+  // An orphan gets THREE exits, tried in order of profitability:
+  //   1. Taker re-hedge NOW if the completed set is still < $1  → locked profit.
+  //   2. RESTING hedge on the missing side (capped so set < $1) → fills on mean
+  //      reversion; held inside a grace window with a hard stop-loss.
+  //   3. Flatten at the bid when the grace expires or the stop hits → bounded loss.
+  // One-sided is still directional and still not "never-lose" — but flattening
+  // the same tick guaranteed a loss on EVERY fill, since a maker fill only
+  // happens when the market trades through you. The grace window is what gives
+  // exit #2 — the only profitable one — a chance to exist at all.
   for (const [walletId, pairMap] of posByWallet) {
     for (const [marketId, pair] of pairMap) {
-      // ── Orphan: re-hedge every tick; flatten if still one-sided too long ─
+      // ── Orphan: heal → hold (grace + stop) → flatten ─────────────────────
       if (!pair.yes || !pair.no) {
         const orphan = pair.yes || pair.no;
         if (!orphan || orphan.quantity <= 0) continue;
@@ -760,11 +905,16 @@ async function runSimplePaperTickLocked(
             ? mkt?.clob_token_id_yes ?? null
             : mkt?.clob_token_id_no ?? null;
 
+        // Unknown entry time → treat the grace as already expired (conservative).
         const orphanAgeMs = orphan.entry_time
           ? Date.now() - new Date(orphan.entry_time).getTime()
-          : ORPHAN_FLATTEN_MS;
+          : ORPHAN_GRACE_MS;
 
-        // Cancel any resting on this market first (prevent second leg racing).
+        // Cancel resting BUYs on the FILLED side only — adding to the orphan is
+        // not hedging. The MISSING side's resting bid is the hedge: it fills on
+        // mean-reversion and completes the set below $1 at a locked profit.
+        // (The old code cancelled BOTH sides here, which guaranteed the pair
+        // could never complete and every fill died as a same-tick flatten loss.)
         await sb
           .from("orders")
           .update({ status: "Cancelled" })
@@ -772,6 +922,7 @@ async function runSimplePaperTickLocked(
           .eq("market_id", marketId)
           .eq("paper", true)
           .eq("side", "BUY")
+          .eq("token_id", orphan.token_id!)
           .in("status", ["Open", "PartiallyFilled"]);
 
         // 1) RE-HEDGE same tick if completed set still never-lose (cost < $1).
@@ -827,7 +978,56 @@ async function runSimplePaperTickLocked(
           continue;
         }
 
-        // 2) FLATTEN same tick — never park directional losers at cost.
+        // 2) ENSURE the hedge is RESTING on the missing side, priced so the
+        // completed set still costs < $1. If it fills, the orphan is healed at a
+        // locked profit — this is the only exit that MAKES money, so it must be
+        // on the book before we consider giving up.
+        if (missingToken) {
+          const { data: hedgeOrders } = await sb
+            .from("orders")
+            .select("id,size,filled")
+            .eq("wallet_id", walletId)
+            .eq("market_id", marketId)
+            .eq("paper", true)
+            .eq("side", "BUY")
+            .eq("token_id", missingToken)
+            .in("status", ["Open", "PartiallyFilled"]);
+          const restingQty = (hedgeOrders ?? []).reduce(
+            (a, h) => a + Math.max(0, Number(h.size) - Number(h.filled)),
+            0,
+          );
+          const needQty = +(orphan.quantity - restingQty).toFixed(2);
+          if (needQty >= 1) {
+            const missBook = await bookFor(missingToken);
+            const tick = await getTickSize(missingToken);
+            if (missBook && missBook.bestBid > 0 && tick > 0) {
+              // Cap: orphan.avg + hedgeLimit must stay strictly under the
+              // never-lose ceiling, or "healing" would lock a loss instead.
+              const cap = SET_NEVER_LOSE_MAX - Number(orphan.avg_price ?? 0) - tick;
+              const target = floorToTick(Math.min(missBook.bestBid, cap), tick);
+              if (target >= tick && cap > 0) {
+                const p = await postRestingLeg(sb, {
+                  walletId,
+                  marketId,
+                  tokenId: missingToken,
+                  outcome: missingOutcome,
+                  price: target,
+                  size: needQty,
+                  tag: `hedge-${missingOutcome.slice(0, 1)}-${marketId.slice(0, 8)}`,
+                });
+                if (p.ok) {
+                  result.placed++;
+                  console.log(
+                    `[simple-tick] ORPHAN HEDGE resting: BUY ${needQty} ${missingOutcome} @ $${target.toFixed(3)} ` +
+                      `(set would cost $${(Number(orphan.avg_price ?? 0) + target).toFixed(3)})`,
+                  );
+                }
+              }
+            }
+          }
+        }
+
+        // 3) HOLD inside the grace window unless the hard stop is hit.
         const book = await bookFor(orphan.token_id!);
         if (!book || !(book.bestBid > 0)) {
           // No bid: cannot flatten; leave flag — do not pretend never-lose.
@@ -838,6 +1038,15 @@ async function runSimplePaperTickLocked(
           continue;
         }
         const bid = book.bestBid;
+        const stopHit = bid <= Number(orphan.avg_price ?? 0) - ORPHAN_STOP_LOSS + 1e-9;
+        if (!stopHit && orphanAgeMs < ORPHAN_GRACE_MS) {
+          // Hedge is resting; give it the time the market actually needs.
+          addHeld(walletId, marketId);
+          result.held++;
+          continue;
+        }
+
+        // 4) FLATTEN — grace expired or stop hit. Realize the bounded loss.
         const belowCost = bid + 1e-9 < Number(orphan.avg_price ?? 0);
         const qty = orphan.quantity;
         const r = await fillTakerLeg(sb, {
@@ -860,8 +1069,9 @@ async function runSimplePaperTickLocked(
           if (pair.yes === orphan) delete pair.yes;
           if (pair.no === orphan) delete pair.no;
           console.log(
-            `[simple-tick] ORPHAN FLATTEN same-tick: sold ${qty} ${orphan.outcome} @ $${bid.toFixed(3)} ` +
-              `cost $${Number(orphan.avg_price).toFixed(3)}${belowCost ? " LOSS" : ""} ageMs=${orphanAgeMs}`,
+            `[simple-tick] ORPHAN FLATTEN (${stopHit ? "STOP-LOSS" : "grace expired"}): ` +
+              `sold ${qty} ${orphan.outcome} @ $${bid.toFixed(3)} ` +
+              `cost $${Number(orphan.avg_price).toFixed(3)}${belowCost ? " LOSS" : ""} ageMin=${Math.round(orphanAgeMs / 60000)}`,
           );
         } else {
           addHeld(walletId, marketId);
@@ -1211,6 +1421,31 @@ async function runSimplePaperTickLocked(
       const rewardMinSize = Number(m.rewards_min_size ?? 0);
       const minSize = Math.max(MIN_QTY_PER_LEG, Number.isFinite(rewardMinSize) ? rewardMinSize : 0);
 
+      // ── L1 Market Discovery gate ─────────────────────────────────────────
+      // Score the market BEFORE quoting it. Two hard vetoes (empty reward band
+      // on a paying pool; honest estimate under the $1/day floor) plus a quality
+      // threshold. See quote-strategy.ts for why each veto exists.
+      const plannedNotional = Math.min(available * PAIR_NOTIONAL_PCT, PAIR_NOTIONAL_MAX, available);
+      const tape = m.condition_id ? await getRecentTrades(m.condition_id) : [];
+      const mq = scoreMarket({
+        poolUsdPerDay: Number(m.rewards_daily_rate ?? 0) || 0,
+        maxSpread,
+        minSize,
+        bookYes: bookY,
+        bookNo: bookN,
+        trades: tape,
+        yesTokenId: m.clob_token_id_yes,
+        plannedShares: Math.max(minSize, Math.floor(plannedNotional)),
+      });
+      if (mq.veto || mq.score < MIN_MARKET_SCORE) {
+        console.log(
+          `[simple-tick] MARKET GATE skip "${(m.name ?? "").slice(0, 36)}" — ` +
+            (mq.veto ?? `score ${mq.score} < ${MIN_MARKET_SCORE}`),
+        );
+        result.skipped++;
+        continue;
+      }
+
       // Two paired BUY LIMIT prices AT the bid (equal qty, depth-capped), only
       // when bidYes + bidNo < $1.00 → the set is bought for < $1 so it can sell at
       // ≥ cost later (never lose). MAKER order: it rests until the market trades
@@ -1250,7 +1485,24 @@ async function runSimplePaperTickLocked(
         result.skipped++;
         continue;
       }
-      const pairCost = (qY.price + qN.price) * qY.size;
+      // ── L13 multi-level ladder: split the pair across price levels ────────
+      // Deeper-heavy (spec: 500 @ best, 1000 @ −1, 1500 @ −2): deeper rungs
+      // survive mid-drift and absorb adverse sweeps with less size up front.
+      // Every rung keeps IDENTICAL qty on both legs — each is delta-neutral.
+      const ladderPlan = planDnLadder({
+        qtyPerLeg: qY.size,
+        topYes: qY.price,
+        topNo: qN.price,
+        tickYes: tickY,
+        tickNo: tickN,
+        minPerLevel: minSize,
+        maxLevels: QUOTE_LADDER_LEVELS,
+      });
+      if (ladderPlan.length === 0) {
+        result.skipped++;
+        continue;
+      }
+      const pairCost = ladderPlan.reduce((a, l) => a + (l.priceYes + l.priceNo) * l.qty, 0);
       if (pairCost > available + 1e-9) {
         result.skipped++;
         continue;
@@ -1261,56 +1513,66 @@ async function runSimplePaperTickLocked(
         continue;
       }
 
-      // Post the YES leg; if the NO leg fails to post, roll YES back so we never
-      // leave a lone naked resting order.
-      const p1 = await postRestingLeg(sb, {
-        walletId: w.id,
-        marketId: m.id,
-        tokenId: qY.token_id,
-        outcome: "YES",
-        price: qY.price,
-        size: qY.size,
-        tag: `Y-${m.id.slice(0, 8)}`,
-      });
-      if (!p1.ok) {
-        console.warn("[simple-tick] quote YES failed:", p1.error);
+      // Post each rung YES-then-NO; if a NO leg fails, roll back that rung's YES
+      // so we never leave a lone naked resting order.
+      let placedLevels = 0;
+      let placedCost = 0;
+      for (const [li, lvl] of ladderPlan.entries()) {
+        const p1 = await postRestingLeg(sb, {
+          walletId: w.id,
+          marketId: m.id,
+          tokenId: qY.token_id,
+          outcome: "YES",
+          price: lvl.priceYes,
+          size: lvl.qty,
+          tag: `Y${li}-${m.id.slice(0, 8)}`,
+        });
+        if (!p1.ok) {
+          console.warn("[simple-tick] quote YES failed:", p1.error);
+          break;
+        }
+        const p2 = await postRestingLeg(sb, {
+          walletId: w.id,
+          marketId: m.id,
+          tokenId: qN.token_id,
+          outcome: "NO",
+          price: lvl.priceNo,
+          size: lvl.qty,
+          tag: `N${li}-${m.id.slice(0, 8)}`,
+        });
+        if (!p2.ok) {
+          console.warn("[simple-tick] quote NO failed — cancelling YES rung:", p2.error);
+          if (p1.id) await sb.from("orders").update({ status: "Cancelled" }).eq("id", p1.id);
+          break;
+        }
+        result.placed += 2;
+        placedLevels++;
+        placedCost += (lvl.priceYes + lvl.priceNo) * lvl.qty;
+      }
+      if (placedLevels === 0) {
         result.skipped++;
         continue;
       }
-      result.placed++;
-
-      const p2 = await postRestingLeg(sb, {
-        walletId: w.id,
-        marketId: m.id,
-        tokenId: qN.token_id,
-        outcome: "NO",
-        price: qN.price,
-        size: qN.size,
-        tag: `N-${m.id.slice(0, 8)}`,
-      });
-      if (!p2.ok) {
-        console.warn("[simple-tick] quote NO failed — cancelling YES:", p2.error);
-        if (p1.id) await sb.from("orders").update({ status: "Cancelled" }).eq("id", p1.id);
-        result.skipped++;
-        continue;
-      }
-      result.placed++;
       result.quoted++;
       result.entries++;
       quotesThisWallet++;
-      reserved += pairCost;
+      reserved += placedCost;
       blocked.add(m.id);
+      console.log(
+        `[simple-tick] LADDER ${placedLevels}/${ladderPlan.length} rungs — market score ${mq.score} ` +
+          `(est $${mq.estDailyUsd.toFixed(2)}/day, share ${(mq.estShare * 100).toFixed(3)}%)`,
+      );
       const setPrice = qY.price + qN.price;
       console.log(
         `[simple-tick] PAIR QUOTE (limit @ bid): ${qY.size} YES @ $${qY.price} + ${qN.size} NO @ $${qN.price} (set $${setPrice.toFixed(3)}) — "${(m.name ?? "").slice(0, 40)}" wallet=${w.id.slice(0, 8)}`,
       );
 
-      // Farming visibility on new quote (resting pair) — same path as live.
+      // Score the resting pair against Polymarket's official reward program.
+      // Both books go in: the YES book sets the adjusted midpoint, and both are
+      // needed to estimate the competing liquidity we are split pro-rata against.
       try {
         const { accrueFarmingReward } = await import("./reward-accrual.server");
         const rate = Number(m.rewards_daily_rate ?? 0) || 0;
-        const midY = bookY.midpoint ?? (bookY.bestBid + bookY.bestAsk) / 2;
-        const mid = Number.isFinite(midY) ? midY : 0.5;
         const accr = await accrueFarmingReward(sb, {
           walletId: w.id,
           marketId: m.id,
@@ -1318,11 +1580,11 @@ async function runSimplePaperTickLocked(
           paper: true,
           ratePerDay: rate,
           intervalSec: PAPER_TICK_INTERVAL_SEC,
-          midpoint: mid,
-          bestBid: bookY.bestBid,
-          bestAsk: bookY.bestAsk,
-          bidSize: qY.size,
-          askSize: qN.size,
+          yesPrice: qY.price,
+          noPrice: qN.price,
+          size: qY.size,
+          bookYes: bookY,
+          bookNo: bookN,
           rewardsMaxSpread: maxSpread,
           rewardsMinSize: minSize,
           mode: "delta_neutral",
@@ -1330,7 +1592,8 @@ async function runSimplePaperTickLocked(
         if (accr.ok && accr.usd > 0) {
           result.rewards += 1;
           console.log(
-            `[simple-tick] REWARD +$${accr.usd.toFixed(4)} rate/day=$${rate.toFixed(2)} mid=${mid.toFixed(3)}`,
+            `[simple-tick] REWARD +$${accr.usd.toFixed(6)} (share=${(accr.share * 100).toFixed(4)}% ` +
+              `Qmin=${accr.qMin.toFixed(2)} pool=$${rate.toFixed(2)}/day)`,
           );
         }
       } catch (e) {
@@ -1379,7 +1642,16 @@ async function runSimplePaperTickLocked(
     type RestKey = string;
     const pairRest = new Map<
       RestKey,
-      { walletId: string; marketId: string; yesSize: number; noSize: number }
+      {
+        walletId: string;
+        marketId: string;
+        yesSize: number;
+        noSize: number;
+        // The scoring function needs each order's DISTANCE FROM THE MIDPOINT, so
+        // we must carry the resting limit prices — not just the sizes.
+        yesPrice: number;
+        noPrice: number;
+      }
     >();
     for (const o of restForRewards ?? []) {
       const rem = Math.max(0, Number(o.size) - Number(o.filled));
@@ -1390,21 +1662,30 @@ async function runSimplePaperTickLocked(
         marketId: o.market_id,
         yesSize: 0,
         noSize: 0,
+        yesPrice: 0,
+        noPrice: 0,
       };
-      if ((o.outcome ?? "").toUpperCase() === "NO") cur.noSize += rem;
-      else cur.yesSize += rem;
+      if ((o.outcome ?? "").toUpperCase() === "NO") {
+        cur.noSize += rem;
+        cur.noPrice = Number(o.price);
+      } else {
+        cur.yesSize += rem;
+        cur.yesPrice = Number(o.price);
+      }
       pairRest.set(key, cur);
     }
 
     for (const pr of pairRest.values()) {
       // Only score true two-sided resting quotes (DN requirement for rewards).
       if (pr.yesSize < MIN_QTY_PER_LEG || pr.noSize < MIN_QTY_PER_LEG) continue;
+      if (!(pr.yesPrice > 0) || !(pr.noPrice > 0)) continue;
       const m = marketById.get(pr.marketId);
       if (!m?.clob_token_id_yes || !m.clob_token_id_no) continue;
       const rate = Number(m.rewards_daily_rate ?? 0) || 0;
       if (rate <= 0) continue;
       const bookY = await bookFor(m.clob_token_id_yes);
-      if (!bookY) continue;
+      const bookN = await bookFor(m.clob_token_id_no);
+      if (!bookY || !bookN) continue;
       const mid = bookY.midpoint ?? (bookY.bestBid + bookY.bestAsk) / 2;
       if (!(mid >= MID_MIN && mid <= MID_MAX)) continue;
       const rewardMaxSpread = Number(m.rewards_max_spread ?? 0);
@@ -1418,11 +1699,13 @@ async function runSimplePaperTickLocked(
         paper: true,
         ratePerDay: rate,
         intervalSec: PAPER_TICK_INTERVAL_SEC,
-        midpoint: mid,
-        bestBid: bookY.bestBid,
-        bestAsk: bookY.bestAsk,
-        bidSize: Math.min(pr.yesSize, pr.noSize),
-        askSize: Math.min(pr.yesSize, pr.noSize),
+        yesPrice: pr.yesPrice,
+        noPrice: pr.noPrice,
+        // Q_min is driven by min(Q_one, Q_two) — the pair is scored on its
+        // WEAKER leg, so extra size on the heavier leg earns nothing.
+        size: Math.min(pr.yesSize, pr.noSize),
+        bookYes: bookY,
+        bookNo: bookN,
         rewardsMaxSpread: maxSpread,
         rewardsMinSize: minSize,
         mode: "delta_neutral",
