@@ -36,10 +36,10 @@ import {
   adjustedMidpoint,
   competingQMin,
   computeQScores,
-  dnQuoteSet,
   qNormal,
   MIN_DAILY_PAYOUT_USD,
   type BookLevel,
+  type QuoteSet,
   type RewardParams,
 } from "@/lib/reward-engine";
 
@@ -54,10 +54,16 @@ export type AccrueInput = {
   ratePerDay: number;
   /** Seconds this quote rests until the next sample. */
   intervalSec: number;
-  /** Our resting DN pair. */
+  /** Our resting quotes. Pass price 0 (or size 0) for an absent leg — the
+   *  official spec still pays ONE-SIDED liquidity at 1/c (c=3) in-range, and
+   *  refusing to score it (as an earlier version did) understates real
+   *  earnings whenever one leg of a pair has filled and the other still rests. */
   yesPrice: number;
   noPrice: number;
+  /** Pair quantity; per-leg overrides below win when provided. */
   size: number;
+  sizeYes?: number;
+  sizeNo?: number;
   /** Live books for BOTH outcomes — needed for the midpoint and the denominator. */
   bookYes: AccrueBook;
   bookNo: AccrueBook;
@@ -116,7 +122,18 @@ export async function accrueFarmingReward(
 
   const params: RewardParams = { midYes, maxSpread, minSize };
 
-  const ours = computeQScores(dnQuoteSet(input.yesPrice, input.noPrice, input.size), params);
+  // Build the quote set leg by leg so a lone surviving leg still scores —
+  // computeQScores applies the official one-sided treatment (÷3 in-range,
+  // zero in the tails) by itself.
+  const sizeYes = Math.max(0, input.sizeYes ?? input.size);
+  const sizeNo = Math.max(0, input.sizeNo ?? input.size);
+  const quoteSet: QuoteSet = {
+    bidsYes: input.yesPrice > 0 && sizeYes > 0 ? [{ price: input.yesPrice, size: sizeYes }] : [],
+    asksYes: [],
+    bidsNo: input.noPrice > 0 && sizeNo > 0 ? [{ price: input.noPrice, size: sizeNo }] : [],
+    asksNo: [],
+  };
+  const ours = computeQScores(quoteSet, params);
   if (!ours.eligible) {
     return {
       ...ZERO(ours.violations),

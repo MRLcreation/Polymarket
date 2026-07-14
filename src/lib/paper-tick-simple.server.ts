@@ -29,6 +29,8 @@ import {
 } from "./market-data.server";
 import { buildDnQuotes } from "./dn-strategy";
 import {
+  encodeQueueTag,
+  parseQueueTag,
   queueAheadOf,
   simulateFill,
   simulateMakerFillFromTrades,
@@ -259,6 +261,8 @@ type OrderRow = {
   status: string;
   strategy: string | null;
   created_at: string;
+  /** Carries the queue-at-placement tag (see parseQueueTag). */
+  client_order_id?: string | null;
 };
 
 /** Live REAL book only — never synthetic. Fills and quotes must use real flow. */
@@ -312,7 +316,10 @@ async function ensurePositionRow(
   if (healErr) console.error("[simple-tick] position ensure FAILED:", healErr.message);
 }
 
-/** POST a resting maker order — INSERT only, NO settlement. Cash moves on fill. */
+/** POST a resting maker order — INSERT only, NO settlement. Cash moves on fill.
+ *  `queueAhead` = displayed depth ahead of us at OUR price at PLACEMENT; it is
+ *  embedded in client_order_id so the fill model can enforce true FIFO instead
+ *  of trusting today's churn-refreshed book (see paper-matcher). */
 async function postRestingLeg(
   sb: SupabaseClient<Database>,
   args: {
@@ -323,9 +330,11 @@ async function postRestingLeg(
     price: number;
     size: number;
     tag: string;
+    queueAhead?: number;
   },
 ): Promise<{ ok: boolean; id?: string; error?: string }> {
-  const { walletId, marketId, tokenId, outcome, price, size, tag } = args;
+  const { walletId, marketId, tokenId, outcome, price, size, tag, queueAhead } = args;
+  const qaTag = queueAhead != null ? `-${encodeQueueTag(queueAhead)}` : "";
   const { data: order, error: oErr } = await sb
     .from("orders")
     .insert({
@@ -340,7 +349,7 @@ async function postRestingLeg(
       token_id: tokenId,
       outcome,
       strategy: "delta_neutral",
-      client_order_id: `simple-quote-${tag}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+      client_order_id: `simple-quote-${tag}${qaTag}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
     })
     .select("id")
     .single();
@@ -828,7 +837,7 @@ async function runSimplePaperTickLocked(
   const { data: restingOrders } = await sb
     .from("orders")
     .select(
-      "id,wallet_id,market_id,token_id,outcome,side,price,size,filled,status,strategy,created_at",
+      "id,wallet_id,market_id,token_id,outcome,side,price,size,filled,status,strategy,created_at,client_order_id",
     )
     .in("wallet_id", walletIds)
     .eq("paper", true)
@@ -857,6 +866,11 @@ async function runSimplePaperTickLocked(
       const mkt = marketById.get(o.market_id);
       const trades = mkt?.condition_id ? await getRecentTrades(mkt.condition_id) : [];
 
+      // FIFO barrier = the queue at PLACEMENT (carried on the order), never the
+      // current book: maker churn collapses the displayed queue for a moment
+      // and a current-book barrier would fill us on ALL volume since placement.
+      // Legacy orders without the tag fall back to the current book.
+      const placedQueue = parseQueueTag(o.client_order_id);
       const sim = simulateMakerFillFromTrades({
         side: "BUY",
         limitPrice,
@@ -865,7 +879,7 @@ async function runSimplePaperTickLocked(
         alreadyFilled: Number(o.filled),
         placedAtMs: new Date(o.created_at).getTime(),
         trades,
-        queueAhead: queueAheadOf(book, "BUY", limitPrice),
+        queueAhead: placedQueue ?? queueAheadOf(book, "BUY", limitPrice),
       });
 
       if (sim.filledSize > 0) {
@@ -1161,6 +1175,7 @@ async function runSimplePaperTickLocked(
                   price: target,
                   size: needQty,
                   tag: `hedge-${missingOutcome.slice(0, 1)}-${marketId.slice(0, 8)}`,
+                  queueAhead: queueAheadOf(missBook, "BUY", target),
                 });
                 if (p.ok) {
                   result.placed++;
@@ -1709,6 +1724,8 @@ async function runSimplePaperTickLocked(
           price: lvl.priceYes,
           size: lvl.qty,
           tag: `Y${li}-${m.id.slice(0, 8)}`,
+          // FIFO: everyone displayed at our price or better is ahead of us NOW.
+          queueAhead: queueAheadOf(bookY, "BUY", lvl.priceYes),
         });
         if (!p1.ok) {
           console.warn("[simple-tick] quote YES failed:", p1.error);
@@ -1722,6 +1739,7 @@ async function runSimplePaperTickLocked(
           price: lvl.priceNo,
           size: lvl.qty,
           tag: `N${li}-${m.id.slice(0, 8)}`,
+          queueAhead: queueAheadOf(bookN, "BUY", lvl.priceNo),
         });
         if (!p2.ok) {
           console.warn("[simple-tick] quote NO failed — cancelling YES rung:", p2.error);
@@ -1859,9 +1877,12 @@ async function runSimplePaperTickLocked(
     }
 
     for (const pr of pairRest.values()) {
-      // Only score true two-sided resting quotes (DN requirement for rewards).
-      if (pr.yesSize < MIN_QTY_PER_LEG || pr.noSize < MIN_QTY_PER_LEG) continue;
-      if (!(pr.yesPrice > 0) || !(pr.noPrice > 0)) continue;
+      // Score whatever is genuinely resting — TWO-sided pairs at the full rate,
+      // ONE-sided leftovers (the other leg filled) at the official 1/3 rate.
+      // The old gate skipped one-sided entirely, which is STRICTER than the
+      // real venue and silently zeroed rewards the moment one leg filled.
+      if (pr.yesSize < 1e-6 && pr.noSize < 1e-6) continue;
+      if (!(pr.yesPrice > 0) && !(pr.noPrice > 0)) continue;
       const m = marketById.get(pr.marketId);
       if (!m?.clob_token_id_yes || !m.clob_token_id_no) continue;
       const rate = Number(m.rewards_daily_rate ?? 0) || 0;
@@ -1884,9 +1905,11 @@ async function runSimplePaperTickLocked(
         intervalSec: PAPER_TICK_INTERVAL_SEC,
         yesPrice: pr.yesPrice,
         noPrice: pr.noPrice,
-        // Q_min is driven by min(Q_one, Q_two) — the pair is scored on its
-        // WEAKER leg, so extra size on the heavier leg earns nothing.
-        size: Math.min(pr.yesSize, pr.noSize),
+        // Per-leg sizes: computeQScores applies min(Q₁,Q₂) itself for pairs and
+        // the official ÷3 for a lone leg — no pre-collapsing needed here.
+        size: Math.max(pr.yesSize, pr.noSize),
+        sizeYes: pr.yesSize,
+        sizeNo: pr.noSize,
         bookYes: bookY,
         bookNo: bookN,
         rewardsMaxSpread: maxSpread,

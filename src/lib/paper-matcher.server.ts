@@ -145,6 +145,24 @@ export function simulateMakerFill(opts: {
  * every fill a loser and slanders the strategy. Real makers are also filled by
  * people who simply want out, and those fills are the ones that pay.
  */
+/**
+ * Queue-at-PLACEMENT, embedded in client_order_id (the schema has no column).
+ *
+ * FIFO protection must be the queue at the moment we JOINED the line — refills
+ * join BEHIND us. Measuring the queue from the CURRENT book instead lets the
+ * barrier evaporate whenever other makers churn (cancel/replace): the instant a
+ * bot pulls its wall to reprice, the displayed queue collapses and a naive model
+ * fills us on ALL volume since placement — which is exactly how paper orders
+ * were filling in minutes on markets whose true time-to-fill is hours.
+ */
+export function encodeQueueTag(queueAhead: number): string {
+  return `qa${Math.max(0, Math.round(queueAhead))}`;
+}
+export function parseQueueTag(clientOrderId: string | null | undefined): number | null {
+  const m = /(?:^|-)qa(\d+)(?:-|$)/.exec(clientOrderId ?? "");
+  return m ? Number(m[1]) : null;
+}
+
 export function simulateMakerFillFromTrades(opts: {
   side: "BUY" | "SELL";
   limitPrice: number;

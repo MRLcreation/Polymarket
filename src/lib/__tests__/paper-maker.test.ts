@@ -16,6 +16,8 @@
 // Plain assertion harness — no test framework.
 import { strict as assert } from "node:assert";
 import {
+  encodeQueueTag,
+  parseQueueTag,
   simulateFill,
   simulateMakerFill,
   simulateMakerFillFromTrades,
@@ -213,6 +215,29 @@ test("TAPE: a resting SELL is filled by BUY prints at or above its limit", () =>
   });
   assert.equal(r.filledSize, 50, "only the BUYs at or above 0.60 lift us");
   assert.equal(r.price, 0.60);
+});
+
+test("QUEUE TAG: placement queue round-trips through client_order_id", () => {
+  // FIFO protection must be the queue AT PLACEMENT — maker churn collapses the
+  // displayed queue for a moment, and a current-book barrier fills paper orders
+  // in minutes on markets whose true time-to-fill is hours.
+  const id = `simple-quote-Y0-abc12345-${encodeQueueTag(14418.7)}-1720000000000-42`;
+  assert.equal(parseQueueTag(id), 14419);
+  assert.equal(parseQueueTag("simple-quote-N1-x-170-9"), null, "legacy ids → null (fallback)");
+  assert.equal(parseQueueTag(null), null);
+  assert.equal(encodeQueueTag(-5), "qa0", "never negative");
+});
+
+test("QUEUE TAG: placement barrier holds even when the current book churns to empty", () => {
+  // 10,000 ahead at placement; 3,000 traded since. Current displayed queue is
+  // irrelevant — refills join BEHIND us, cancels ahead don't hand us their flow.
+  const r = simulateMakerFillFromTrades({
+    side: "BUY", limitPrice: 0.55, tokenId: YES,
+    orderSize: 100, alreadyFilled: 0, placedAtMs: T0,
+    queueAhead: 10_000, // from the tag, NOT from today's book
+    trades: [print("SELL", 0.55, 3000)],
+  });
+  assert.equal(r.filledSize, 0, "3,000 of flow cannot reach us behind 10,000");
 });
 
 test("queueAheadOf: every bid at or above our price is in front of us", () => {
