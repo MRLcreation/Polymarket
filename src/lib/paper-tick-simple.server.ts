@@ -319,8 +319,10 @@ async function ensurePositionRow(
 /** POST a resting maker order — INSERT only, NO settlement. Cash moves on fill.
  *  `queueAhead` = displayed depth ahead of us at OUR price at PLACEMENT; it is
  *  embedded in client_order_id so the fill model can enforce true FIFO instead
- *  of trusting today's churn-refreshed book (see paper-matcher). */
-async function postRestingLeg(
+ *  of trusting today's churn-refreshed book (see paper-matcher).
+ *  Exported as the single paper order-writer; the engine's OrderService
+ *  delegates here so there is exactly ONE code path that creates orders. */
+export async function postRestingLeg(
   sb: SupabaseClient<Database>,
   args: {
     walletId: string;
