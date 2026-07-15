@@ -35,6 +35,7 @@ import { RewardsFarmingCard } from "@/components/rewards-farming-card";
 import { PortfolioSummary } from "@/components/portfolio-summary";
 import { WalletReconciliation } from "@/components/wallet-reconciliation";
 import { PositionsByMarket } from "@/components/positions-by-market";
+import { getMarketIntelligence } from "@/lib/market-intelligence.functions";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
@@ -1639,6 +1640,19 @@ function PositionsPanel({ mode }: { mode: Mode }) {
   const rows = portfolio.positions;
   const unrealSum = rows.reduce((a, p) => a + Number(p.unrealized ?? 0), 0);
 
+  // No positions → show the LIVE RESEARCH: the best markets to farm right now,
+  // from the same scanner as the Market Intelligence page (real pools, real
+  // books, official reward math, vetoes active). Re-ranks as markets change.
+  const research = useQuery({
+    queryKey: ["best-farm-markets"],
+    queryFn: () => getMarketIntelligence({ data: { intervalSec: 30 } }),
+    enabled: rows.length === 0,
+    refetchInterval: 30_000,
+  });
+  const bestMarkets = (research.data?.ranked ?? [])
+    .filter((m) => m.recommendation !== "AVOID")
+    .slice(0, 5);
+
   return (
     <BookShell
       title="Positions"
@@ -1661,7 +1675,49 @@ function PositionsPanel({ mode }: { mode: Mode }) {
         </div>
       )}
       {rows.length === 0 ? (
-        <EmptyRow label="No positions" />
+        <div className="space-y-1.5">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+            Best markets to farm — live research
+          </p>
+          {bestMarkets.length === 0 ? (
+            <p className="py-3 text-center text-[11px] text-muted-foreground">
+              {research.isLoading
+                ? "Analyzing every reward market…"
+                : "No market passes the quality gate right now."}
+            </p>
+          ) : (
+            bestMarkets.map((m, i) => (
+              <div
+                key={m.marketId}
+                className="rounded-lg border border-border/40 bg-card/60 px-2 py-1.5"
+                title={m.recommendationReason}
+              >
+                <p className="truncate text-[11px] font-medium">
+                  <span className="mr-1 text-muted-foreground">#{i + 1}</span>
+                  {m.question}
+                </p>
+                <div className="mt-0.5 flex flex-wrap gap-x-2.5 text-[10px] text-muted-foreground font-num tabular-nums">
+                  <span>Q {m.marketQualityScore}</span>
+                  <span className="text-foreground font-semibold">
+                    ${m.detail.reward.estDailyUsd.toFixed(2)}/day
+                  </span>
+                  <span>pool ${m.detail.poolUsdPerDay.toFixed(0)}</span>
+                  <span>risk {m.riskScore}</span>
+                  <span
+                    className={
+                      m.recommendation === "TRADE" ? "text-success" : "text-warning"
+                    }
+                  >
+                    {m.recommendation}
+                  </span>
+                </div>
+              </div>
+            ))
+          )}
+          <p className="text-[9px] text-muted-foreground/60">
+            Quoted delta-neutral (equal YES+NO) automatically once engines run.
+          </p>
+        </div>
       ) : (
         <div className="max-h-72 space-y-2 overflow-auto pr-0.5">
           {rows.map((p) => {

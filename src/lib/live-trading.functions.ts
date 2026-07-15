@@ -465,6 +465,14 @@ export async function runLiveTickForWallets(
         }
         quotes = fitted;
       }
+      // DELTA-NEUTRAL HARD GUARD: if the cash-fit dropped one leg of a DN pair,
+      // REFUSE the market rather than resting a naked single leg. A lone leg in
+      // delta_neutral mode is a directional bet wearing the wrong label — the
+      // exact defect flagged in the original live-path audit.
+      if (wantDn && quotes.length === 1) {
+        walletReasons.push(`${market.name}: DN refuses a naked single leg (pair didn't fit)`);
+        continue;
+      }
       if (quotes.length === 0) {
         walletReasons.push(
           `${market.name}: no quote fits cash $${spendable.toFixed(2)} (min ${reward.minSize} sh)`,

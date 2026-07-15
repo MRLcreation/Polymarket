@@ -6,6 +6,7 @@ import { Layers, Loader2, TrendingDown, TrendingUp } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { fmtUsd, fmtSignedUsd } from "@/lib/portfolio";
+import { getActiveLiquidity } from "@/lib/market-intelligence.functions";
 import { cn } from "@/lib/utils";
 
 type Leg = {
@@ -167,6 +168,17 @@ export function PositionsByMarket({
 
   const rows = q.data ?? [];
 
+  // ALWAYS-ON: the operator's headline number — in how many order books this
+  // account is currently providing liquidity (real resting orders from the
+  // database), what they honestly earn, and whether every pair is Δ-neutral.
+  const liq = useQuery({
+    queryKey: ["active-liquidity-bymarket", isPaper],
+    queryFn: () => getActiveLiquidity({ data: { paper_mode: isPaper } }),
+    refetchInterval: 15_000,
+  });
+  const liqRows = liq.data?.rows ?? [];
+  const liqWallets = new Set(liqRows.map((r) => r.walletId)).size;
+
   const totals = useMemo(() => {
     let yesQty = 0;
     let noQty = 0;
@@ -231,6 +243,54 @@ export function PositionsByMarket({
           </div>
         </header>
 
+        {/* ALWAYS-VISIBLE headline: in how many order books this account is
+            providing liquidity right now — the farming number, stated plainly.
+            Backed by real resting orders in the DB, never by estimates. */}
+        <div
+          className={cn(
+            "shrink-0 rounded-xl border px-3 py-2",
+            (liq.data?.marketsProviding ?? 0) > 0
+              ? "border-primary/30 bg-primary/[0.07]"
+              : "border-border/50 bg-muted/20",
+          )}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="relative flex h-2 w-2 shrink-0">
+                {(liq.data?.marketsProviding ?? 0) > 0 && (
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success/60" />
+                )}
+                <span
+                  className={cn(
+                    "relative inline-flex h-2 w-2 rounded-full",
+                    (liq.data?.marketsProviding ?? 0) > 0
+                      ? "bg-success"
+                      : "bg-muted-foreground/40",
+                  )}
+                />
+              </span>
+              <p className="min-w-0 text-xs font-body text-foreground/90">
+                Providing liquidity in{" "}
+                <span className="align-middle font-num text-base font-bold tabular-nums text-primary">
+                  {liq.isLoading ? "…" : (liq.data?.marketsProviding ?? 0)}
+                </span>{" "}
+                order book{(liq.data?.marketsProviding ?? 0) === 1 ? "" : "s"}
+                {liqWallets > 0 && (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · using {liqWallets} wallet{liqWallets === 1 ? "" : "s"}
+                  </span>
+                )}
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-num tabular-nums">
+          
+ 
+
+            </div>
+          </div>
+        </div>
+
         {/* Summary KPIs */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2 shrink-0">
           <Kpi
@@ -264,14 +324,61 @@ export function PositionsByMarket({
             <Loader2 className="h-4 w-4 animate-spin" /> Loading positions…
           </div>
         ) : rows.length === 0 ? (
-          <div className="flex flex-1 min-h-0 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border/60 bg-background/20 px-4 text-center">
-            <Layers className="h-5 w-5 text-muted-foreground/50" />
-            <p className="text-xs text-muted-foreground">
-              No open {isPaper ? "paper" : "live"} positions yet
-            </p>
-            <p className="text-[10px] text-muted-foreground/70">
-              Start the bot or place a trade to see markets here
-            </p>
+          <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-border/50 bg-background/20 p-2.5">
+            {/* No positions yet — show the liquidity ACTIVELY PLACED per market:
+                real resting orders from the database, their delta-neutral
+                balance, and what each market honestly earns right now. */}
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                Liquidity actively placed — {liq.data?.marketsProviding ?? 0} market
+                {(liq.data?.marketsProviding ?? 0) === 1 ? "" : "s"}
+              </p>
+              <span className="text-[10px] font-num text-muted-foreground/70">
+                est ${(liq.data?.totalEstDailyUsd ?? 0).toFixed(2)}/day
+              </span>
+            </div>
+            {liqRows.length === 0 ? (
+              <p className="py-4 text-center text-xs text-muted-foreground">
+                {liq.isLoading
+                  ? "Reading resting orders…"
+                  : "No resting liquidity yet — start the engines to place delta-neutral quotes."}
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {liqRows.map((r) => (
+                  <div
+                    key={`${r.walletId}-${r.marketId}`}
+                    className="rounded-lg border border-border/40 bg-card/60 px-2.5 py-2"
+                    title={r.violations.join("; ") || r.marketName}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="min-w-0 truncate text-xs font-medium">{r.marketName}</p>
+                      <span
+                        className={cn(
+                          "shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase ring-1",
+                          r.balanced
+                            ? "bg-success/15 text-success ring-success/30"
+                            : "bg-destructive/15 text-destructive ring-destructive/30",
+                        )}
+                      >
+                        {r.balanced ? "Δ-neutral" : `Δ ${r.imbalance}`}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground font-num tabular-nums">
+                      <span>YES <strong className="text-foreground">{r.yesResting}</strong></span>
+                      <span>NO <strong className="text-foreground">{r.noResting}</strong></span>
+                      <span>est <strong className="text-foreground">${r.estDailyUsd.toFixed(2)}/day</strong></span>
+                      <span>share {(r.share * 100).toFixed(2)}%</span>
+                      <span className={r.clearsFloor ? "" : "text-destructive"}>
+                        {r.clearsFloor ? "≥$1 floor ✓" : "under $1 floor"}
+                      </span>
+                      <span>accrued ${r.accruedTodayUsd.toFixed(4)}</span>
+                      <span className="text-muted-foreground/70">{r.walletLabel}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex-1 min-h-0 space-y-2 overflow-auto overscroll-contain pr-0.5">

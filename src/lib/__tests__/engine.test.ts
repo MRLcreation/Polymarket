@@ -221,15 +221,18 @@ test("ANALYTICS: netEdge = money received + realized P&L (the go-live number)", 
   assert.equal(net, 8.25);
 });
 
-let failed = 0;
-for (const t of tests) {
-  try {
-    await t.run();
-    console.log(`  ok  ${t.name}`);
-  } catch (e) {
-    failed++;
-    console.error(`  FAIL  ${t.name}\n        ${(e as Error).message}`);
+// Wrapped runner (no top-level await — keeps the CJS test bundle happy).
+(async () => {
+  let failed = 0;
+  for (const t of tests) {
+    try {
+      await t.run();
+      console.log(`  ok  ${t.name}`);
+    } catch (e) {
+      failed++;
+      console.error(`  FAIL  ${t.name}\n        ${(e as Error).message}`);
+    }
   }
-}
-console.log(`\n${tests.length - failed}/${tests.length} passed`);
-if (failed > 0) process.exit(1);
+  console.log(`\n${tests.length - failed}/${tests.length} passed`);
+  if (failed > 0) process.exit(1);
+})();

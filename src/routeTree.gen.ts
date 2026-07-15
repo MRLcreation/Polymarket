@@ -23,6 +23,7 @@ import { Route as AuthenticatedRewardEngineRouteImport } from './routes/_authent
 import { Route as AuthenticatedProfileRouteImport } from './routes/_authenticated/profile'
 import { Route as AuthenticatedModulesRouteImport } from './routes/_authenticated/modules'
 import { Route as AuthenticatedMarketsRouteImport } from './routes/_authenticated/markets'
+import { Route as AuthenticatedMarketIntelligenceRouteImport } from './routes/_authenticated/market-intelligence'
 import { Route as AuthenticatedEngineRouteImport } from './routes/_authenticated/engine'
 import { Route as AuthenticatedDiagnosticsRouteImport } from './routes/_authenticated/diagnostics'
 import { Route as AuthenticatedCopyTradingRouteImport } from './routes/_authenticated/copy-trading'
@@ -121,6 +122,12 @@ const AuthenticatedMarketsRoute = AuthenticatedMarketsRouteImport.update({
   path: '/markets',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedMarketIntelligenceRoute =
+  AuthenticatedMarketIntelligenceRouteImport.update({
+    id: '/market-intelligence',
+    path: '/market-intelligence',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedEngineRoute = AuthenticatedEngineRouteImport.update({
   id: '/engine',
   path: '/engine',
@@ -270,6 +277,7 @@ export interface FileRoutesByFullPath {
   '/copy-trading': typeof AuthenticatedCopyTradingRoute
   '/diagnostics': typeof AuthenticatedDiagnosticsRoute
   '/engine': typeof AuthenticatedEngineRoute
+  '/market-intelligence': typeof AuthenticatedMarketIntelligenceRoute
   '/markets': typeof AuthenticatedMarketsRoute
   '/modules': typeof AuthenticatedModulesRoute
   '/profile': typeof AuthenticatedProfileRoute
@@ -309,6 +317,7 @@ export interface FileRoutesByTo {
   '/copy-trading': typeof AuthenticatedCopyTradingRoute
   '/diagnostics': typeof AuthenticatedDiagnosticsRoute
   '/engine': typeof AuthenticatedEngineRoute
+  '/market-intelligence': typeof AuthenticatedMarketIntelligenceRoute
   '/markets': typeof AuthenticatedMarketsRoute
   '/modules': typeof AuthenticatedModulesRoute
   '/profile': typeof AuthenticatedProfileRoute
@@ -352,6 +361,7 @@ export interface FileRoutesById {
   '/_authenticated/copy-trading': typeof AuthenticatedCopyTradingRoute
   '/_authenticated/diagnostics': typeof AuthenticatedDiagnosticsRoute
   '/_authenticated/engine': typeof AuthenticatedEngineRoute
+  '/_authenticated/market-intelligence': typeof AuthenticatedMarketIntelligenceRoute
   '/_authenticated/markets': typeof AuthenticatedMarketsRoute
   '/_authenticated/modules': typeof AuthenticatedModulesRoute
   '/_authenticated/profile': typeof AuthenticatedProfileRoute
@@ -396,6 +406,7 @@ export interface FileRouteTypes {
     | '/copy-trading'
     | '/diagnostics'
     | '/engine'
+    | '/market-intelligence'
     | '/markets'
     | '/modules'
     | '/profile'
@@ -435,6 +446,7 @@ export interface FileRouteTypes {
     | '/copy-trading'
     | '/diagnostics'
     | '/engine'
+    | '/market-intelligence'
     | '/markets'
     | '/modules'
     | '/profile'
@@ -477,6 +489,7 @@ export interface FileRouteTypes {
     | '/_authenticated/copy-trading'
     | '/_authenticated/diagnostics'
     | '/_authenticated/engine'
+    | '/_authenticated/market-intelligence'
     | '/_authenticated/markets'
     | '/_authenticated/modules'
     | '/_authenticated/profile'
@@ -628,6 +641,13 @@ declare module '@tanstack/react-router' {
       path: '/markets'
       fullPath: '/markets'
       preLoaderRoute: typeof AuthenticatedMarketsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/market-intelligence': {
+      id: '/_authenticated/market-intelligence'
+      path: '/market-intelligence'
+      fullPath: '/market-intelligence'
+      preLoaderRoute: typeof AuthenticatedMarketIntelligenceRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/engine': {
@@ -839,6 +859,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedCopyTradingRoute: typeof AuthenticatedCopyTradingRoute
   AuthenticatedDiagnosticsRoute: typeof AuthenticatedDiagnosticsRoute
   AuthenticatedEngineRoute: typeof AuthenticatedEngineRoute
+  AuthenticatedMarketIntelligenceRoute: typeof AuthenticatedMarketIntelligenceRoute
   AuthenticatedMarketsRoute: typeof AuthenticatedMarketsRoute
   AuthenticatedModulesRoute: typeof AuthenticatedModulesRoute
   AuthenticatedProfileRoute: typeof AuthenticatedProfileRoute
@@ -861,6 +882,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedCopyTradingRoute: AuthenticatedCopyTradingRoute,
   AuthenticatedDiagnosticsRoute: AuthenticatedDiagnosticsRoute,
   AuthenticatedEngineRoute: AuthenticatedEngineRoute,
+  AuthenticatedMarketIntelligenceRoute: AuthenticatedMarketIntelligenceRoute,
   AuthenticatedMarketsRoute: AuthenticatedMarketsRoute,
   AuthenticatedModulesRoute: AuthenticatedModulesRoute,
   AuthenticatedProfileRoute: AuthenticatedProfileRoute,

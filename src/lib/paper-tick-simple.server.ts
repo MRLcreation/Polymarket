@@ -29,12 +29,12 @@ import {
 } from "./market-data.server";
 import { buildDnQuotes } from "./dn-strategy";
 import {
-  encodeQueueTag,
   parseQueueTag,
   queueAheadOf,
   simulateFill,
   simulateMakerFillFromTrades,
 } from "./paper-matcher.server";
+import { postRestingLeg } from "./paper-orders.server";
 import { settleResolvedPositions } from "./paper-settlement.server";
 import {
   chooseQuoteDepth,
@@ -43,6 +43,14 @@ import {
   planDnLadder,
   scoreMarket,
 } from "./quote-strategy";
+import {
+  competingQMin,
+  computeQScores,
+  qNormal,
+  type QuoteSet,
+  type RewardParams,
+} from "./reward-engine";
+import { apportionOrderReward, evaluateOrder } from "@/engine/master-decision";
 
 export type SimpleTickResult = {
   ok: true;
@@ -166,6 +174,22 @@ const ORPHAN_STOP_LOSS = 0.04;
 // automatically. Orphan-hedge orders are exempt: we WANT those to fill.
 const RETREAT_FILL_ETA_MIN = 10;
 const RETREAT_SAFE_ETA_MIN = 60;
+
+/** Master Decision Engine memory: last observation per order, for competition
+ *  growth tracking (Engine 9). Process-lifetime; entries die with the order. */
+const masterPrevObs = new Map<
+  string,
+  { displayedQueueAhead: number; competingQMin: number; atMs: number }
+>();
+
+/** DEFENSIVE COOLDOWN: markets we just pulled out of (risk retreat, EV-collapse
+ *  cancel, stop-loss flatten) are blocked from re-entry for a while. Without
+ *  this, retreat → market unoccupied → ENTRY re-quotes it 5 seconds later →
+ *  retreat again: an infinite cancel/place loop on every hot market, which is
+ *  exactly the "continuously placing, never resting, never earning" failure. */
+const marketDefenseCooldown = new Map<string, number>(); // marketId → blocked-until ms
+const DEFENSE_COOLDOWN_MS = 30 * 60_000;
+const STOP_LOSS_COOLDOWN_MS = 60 * 60_000; // a realized stop = proven hostile
 
 /** In-process per-user lock so browser + worker + cron cannot double-tick. */
 const userTickLocks = new Map<string, Promise<unknown>>();
@@ -316,48 +340,9 @@ async function ensurePositionRow(
   if (healErr) console.error("[simple-tick] position ensure FAILED:", healErr.message);
 }
 
-/** POST a resting maker order — INSERT only, NO settlement. Cash moves on fill.
- *  `queueAhead` = displayed depth ahead of us at OUR price at PLACEMENT; it is
- *  embedded in client_order_id so the fill model can enforce true FIFO instead
- *  of trusting today's churn-refreshed book (see paper-matcher).
- *  Exported as the single paper order-writer; the engine's OrderService
- *  delegates here so there is exactly ONE code path that creates orders. */
-export async function postRestingLeg(
-  sb: SupabaseClient<Database>,
-  args: {
-    walletId: string;
-    marketId: string;
-    tokenId: string;
-    outcome: "YES" | "NO";
-    price: number;
-    size: number;
-    tag: string;
-    queueAhead?: number;
-  },
-): Promise<{ ok: boolean; id?: string; error?: string }> {
-  const { walletId, marketId, tokenId, outcome, price, size, tag, queueAhead } = args;
-  const qaTag = queueAhead != null ? `-${encodeQueueTag(queueAhead)}` : "";
-  const { data: order, error: oErr } = await sb
-    .from("orders")
-    .insert({
-      wallet_id: walletId,
-      market_id: marketId,
-      side: "BUY",
-      price,
-      size,
-      filled: 0,
-      status: "Open",
-      paper: true,
-      token_id: tokenId,
-      outcome,
-      strategy: "delta_neutral",
-      client_order_id: `simple-quote-${tag}${qaTag}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
-    })
-    .select("id")
-    .single();
-  if (oErr || !order) return { ok: false, error: oErr?.message ?? "order insert failed" };
-  return { ok: true, id: order.id };
-}
+// postRestingLeg lives in paper-orders.server.ts — the single paper
+// order-writer, shared with the engine's OrderService (see that module for the
+// queue-at-placement FIFO tag).
 
 /** FILL a slice of a resting maker order: settle via RPC, advance filled/status. */
 async function fillRestingSlice(
@@ -754,6 +739,9 @@ async function runSimplePaperTickLocked(
   // score at a nominal size and consume BEST-FIRST. Vetoed markets sink to the
   // bottom. The per-wallet gate below stays the authority — it re-scores at the
   // wallet's ACTUAL size (the $1/day floor depends on size).
+  // Opportunity-cost benchmark (Master Decision Engine): the best honest
+  // reward-per-dollar available anywhere right now.
+  let bestAlternativeRpD: number | null = null;
   try {
     const NOMINAL_RANK_SHARES = 500;
     const rankOf = new Map<string, number>();
@@ -783,6 +771,10 @@ async function runSimplePaperTickLocked(
         plannedShares: NOMINAL_RANK_SHARES,
       });
       rankOf.set(m.id, sc.veto ? -1 : sc.score);
+      if (!sc.veto && sc.estDailyUsd > 0) {
+        const rpd = sc.estDailyUsd / NOMINAL_RANK_SHARES;
+        if (bestAlternativeRpD == null || rpd > bestAlternativeRpD) bestAlternativeRpD = rpd;
+      }
     }
     marketRows.sort((a, b) => (rankOf.get(b.id) ?? -1) - (rankOf.get(a.id) ?? -1));
     const top = marketRows
@@ -847,6 +839,13 @@ async function runSimplePaperTickLocked(
     .in("status", ["Open", "PartiallyFilled"]);
 
   const now0 = Date.now();
+  // Per-tick reward context for the Master Decision Engine, memoized per
+  // (wallet, market): competing Q_min, the pair's honest $/day, and each
+  // order's apportioned slice of it.
+  const masterCtx = new Map<
+    string,
+    { competing: number; rewardByOrder: Map<string, number>; flowYes: number; flowNo: number }
+  >();
   for (const o of (restingOrders ?? []) as OrderRow[]) {
     if (!o.token_id) continue;
     const remaining = +(Number(o.size) - Number(o.filled)).toFixed(4);
@@ -908,35 +907,158 @@ async function runSimplePaperTickLocked(
       }
     }
 
-    // ELIGIBILITY-driven cancel-replace — the workflow's "Still Reward Eligible?"
-    // check, keyed to the REWARD BAND rather than the book's spread.
-    //
-    // The score decays quadratically with distance from the midpoint and is ZERO
-    // beyond `rewards_max_spread`. So we re-centre only when the order has
-    // decayed to near-worthless (>80% of the band → S < 4% of max). We do NOT
-    // pull an order that is still earning: every cancel-replace forfeits queue
-    // priority and rejoins at the BACK of a queue measured at 14k–676k shares.
-    // The old rule used 2× the book's half-spread — on a tight book that
-    // cancelled fully-eligible orders (burning queue position), and on a wide
-    // one it let orders rest OUTSIDE the band earning zero until the TTL.
+    // ── MASTER DECISION ENGINE — the 12 questions, for every active order ──
+    // (Supersedes the old TTL/band-only check. The incumbent is valued WITH its
+    // earned FIFO queue; any reprice pays the full cost of rejoining at the
+    // back of the displayed book — so churn must demonstrably earn its keep.
+    // See engine/master-decision.ts.)
     const stillOpen = Number(o.filled) + 1e-9 < Number(o.size);
-    let bandCancel = false;
-    if (stillOpen && book) {
-      const mid = book.midpoint ?? (book.bestBid + book.bestAsk) / 2;
-      const mkt2 = marketById.get(o.market_id);
-      const bandRaw = Number(mkt2?.rewards_max_spread ?? 0);
-      const band = bandRaw > 0 ? bandRaw : MAKER_MAX_SPREAD;
-      if (Math.abs(mid - Number(o.price)) > band * 0.8) bandCancel = true;
-    }
-    if (stillOpen && (ageMs > QUOTE_TTL_MS || bandCancel)) {
-      await sb.from("orders").update({ status: "Cancelled" }).eq("id", o.id);
-      o.status = "Cancelled";
-      result.cancelled++;
-      console.log(
-        `[simple-tick] CANCEL-REPLACE ${o.outcome} @ $${Number(o.price).toFixed(3)} — ` +
-          (bandCancel ? "drifted out of reward band (earning ~0)" : "TTL expired") +
-          ` order ${o.id.slice(0, 8)}`,
-      );
+    // Orphan-HEDGE orders are exempt from the Master Engine: they are
+    // deliberately single-sided repairs, priced at the never-lose cap by the
+    // orphan policy — which alone may move or remove them. Letting the master
+    // "optimize" a hedge could strip an orphan's protection or reprice the
+    // hedge above the cap, turning healing into a locked loss.
+    const isHedgeOrder = (o.client_order_id ?? "").includes("hedge-");
+    if (stillOpen && book && o.token_id && !isHedgeOrder) {
+      try {
+        const mkt2 = marketById.get(o.market_id);
+        const bandRaw = Number(mkt2?.rewards_max_spread ?? 0);
+        const band = bandRaw > 0 ? bandRaw : MAKER_MAX_SPREAD;
+        const minSz = Math.max(MIN_QTY_PER_LEG, Number(mkt2?.rewards_min_size ?? 0) || 0);
+        const pool = Number(mkt2?.rewards_daily_rate ?? 0) || 0;
+        const tickSz = await getTickSize(o.token_id);
+        const trades2 = mkt2?.condition_id ? await getRecentTrades(mkt2.condition_id) : [];
+
+        const ctxKey = `${o.wallet_id}|${o.market_id}`;
+        let ctx = masterCtx.get(ctxKey);
+        if (!ctx) {
+          const sibs = ((restingOrders ?? []) as OrderRow[]).filter(
+            (s) =>
+              s.wallet_id === o.wallet_id &&
+              s.market_id === o.market_id &&
+              (s.status === "Open" || s.status === "PartiallyFilled") &&
+              Number(s.size) - Number(s.filled) > 1e-6 &&
+              s.token_id,
+          );
+          const bookY2 = mkt2?.clob_token_id_yes ? await bookFor(mkt2.clob_token_id_yes) : null;
+          const bookN2 = mkt2?.clob_token_id_no ? await bookFor(mkt2.clob_token_id_no) : null;
+          const midY = bookY2?.midpoint ?? book.midpoint;
+          const params: RewardParams = { midYes: midY, maxSpread: band, minSize: minSz };
+          const competing = bookY2 && bookN2 ? competingQMin(bookY2, bookN2, params) : 0;
+          const qs: QuoteSet = { bidsYes: [], asksYes: [], bidsNo: [], asksNo: [] };
+          for (const s of sibs) {
+            const rem2 = Number(s.size) - Number(s.filled);
+            if ((s.outcome ?? "").toUpperCase() === "NO")
+              qs.bidsNo.push({ price: Number(s.price), size: rem2 });
+            else qs.bidsYes.push({ price: Number(s.price), size: rem2 });
+          }
+          const ourQ = computeQScores(qs, params);
+          const estPair = pool * qNormal(ourQ.qMin, competing);
+          const entries = sibs.map((s) => ({
+            dist:
+              (s.outcome ?? "").toUpperCase() === "NO"
+                ? Math.abs(1 - midY - Number(s.price))
+                : Math.abs(midY - Number(s.price)),
+            size: Number(s.size) - Number(s.filled),
+          }));
+          const split = apportionOrderReward(entries, band, estPair);
+          const rewardByOrder = new Map<string, number>();
+          sibs.forEach((s, i) => rewardByOrder.set(s.id, split[i] ?? 0));
+          ctx = {
+            competing,
+            rewardByOrder,
+            flowYes:
+              bookY2 && mkt2?.clob_token_id_yes
+                ? flowPerMinute(trades2, mkt2.clob_token_id_yes, "BUY", bookY2.bestBid)
+                : 0,
+            flowNo:
+              bookN2 && mkt2?.clob_token_id_no
+                ? flowPerMinute(trades2, mkt2.clob_token_id_no, "BUY", bookN2.bestBid)
+                : 0,
+          };
+          masterCtx.set(ctxKey, ctx);
+        }
+
+        const pairInv = posByWallet.get(o.wallet_id)?.get(o.market_id);
+        const evalRes = evaluateOrder({
+          orderId: o.id,
+          side: "BUY",
+          tokenId: o.token_id,
+          price: Number(o.price),
+          size: Number(o.size),
+          filled: Number(o.filled),
+          ageMs,
+          ttlMs: QUOTE_TTL_MS,
+          placedQueue: parseQueueTag(o.client_order_id),
+          book,
+          tape: trades2,
+          mid: book.midpoint ?? (book.bestBid + book.bestAsk) / 2,
+          rewardBand: band,
+          minSize: minSz,
+          tick: tickSz > 0 ? tickSz : 0.01,
+          orderRewardUsdPerDay: ctx.rewardByOrder.get(o.id) ?? 0,
+          poolUsdPerDay: pool,
+          competingQMin: ctx.competing,
+          inventoryYes: pairInv?.yes?.quantity ?? 0,
+          inventoryNo: pairInv?.no?.quantity ?? 0,
+          flowIntoYesPerMin: ctx.flowYes,
+          flowIntoNoPerMin: ctx.flowNo,
+          bestAlternativeRewardPerDollar: bestAlternativeRpD,
+          prev: masterPrevObs.get(o.id),
+        });
+        masterPrevObs.set(o.id, {
+          displayedQueueAhead: queueAheadOf(book, "BUY", Number(o.price)),
+          competingQMin: ctx.competing,
+          atMs: now0,
+        });
+
+        if (evalRes.action === "CANCEL") {
+          // PAIR-LEVEL cancel: never leave a lone sibling resting to be filled
+          // one-sided later — that is a manufactured orphan. (Hedge orders are
+          // exempt as always: the orphan policy owns them.)
+          const pairOrders = ((restingOrders ?? []) as OrderRow[]).filter(
+            (s) =>
+              s.wallet_id === o.wallet_id &&
+              s.market_id === o.market_id &&
+              (s.status === "Open" || s.status === "PartiallyFilled") &&
+              !(s.client_order_id ?? "").includes("hedge-"),
+          );
+          for (const s of pairOrders) {
+            await sb.from("orders").update({ status: "Cancelled" }).eq("id", s.id);
+            s.status = "Cancelled";
+            result.cancelled++;
+            masterPrevObs.delete(s.id);
+          }
+          marketDefenseCooldown.set(o.market_id, Date.now() + DEFENSE_COOLDOWN_MS);
+          console.log(
+            `[simple-tick] MASTER CANCEL pair (${pairOrders.length} orders) ` +
+              `${o.outcome} @ $${Number(o.price).toFixed(3)} — ${evalRes.reason}; ` +
+              `market on ${DEFENSE_COOLDOWN_MS / 60_000}min cooldown`,
+          );
+        } else if (evalRes.action === "MODIFY" && evalRes.newPrice != null) {
+          await sb.from("orders").update({ status: "Cancelled" }).eq("id", o.id);
+          o.status = "Cancelled";
+          result.cancelled++;
+          masterPrevObs.delete(o.id);
+          const rem3 = +(Number(o.size) - Number(o.filled)).toFixed(2);
+          const rep = await postRestingLeg(sb, {
+            walletId: o.wallet_id,
+            marketId: o.market_id,
+            tokenId: o.token_id,
+            outcome: (o.outcome ?? "YES").toUpperCase() === "NO" ? "NO" : "YES",
+            price: evalRes.newPrice,
+            size: rem3,
+            tag: `md-${(o.outcome ?? "Y").slice(0, 1)}-${o.market_id.slice(0, 8)}`,
+            queueAhead: queueAheadOf(book, "BUY", evalRes.newPrice),
+          });
+          if (rep.ok) result.placed++;
+          console.log(
+            `[simple-tick] MASTER MODIFY ${o.outcome} $${Number(o.price).toFixed(3)}→$${evalRes.newPrice.toFixed(3)} — ${evalRes.reason}`,
+          );
+        }
+      } catch (e) {
+        console.warn("[simple-tick] master decision skipped:", (e as Error).message);
+      }
     }
   }
 
@@ -993,11 +1115,12 @@ async function runSimplePaperTickLocked(
           }
         }
         result.riskRetreats++;
+        marketDefenseCooldown.set(pr.marketId, Date.now() + DEFENSE_COOLDOWN_MS);
         console.log(
           `[simple-tick] RISK RETREAT: ~${hot.toFixed(1)}min to one-sided fill on ` +
             `${etaYes < etaNo ? "YES" : "NO"} (other leg ${
               Number.isFinite(cold) ? `${cold.toFixed(0)}min` : "∞"
-            }) — pulled the pair before the orphan happened`,
+            }) — pulled the pair; market on ${DEFENSE_COOLDOWN_MS / 60_000}min cooldown`,
         );
       }
     }
@@ -1232,10 +1355,19 @@ async function runSimplePaperTickLocked(
           cash.set(walletId, (cash.get(walletId) ?? 0) + bid * qty);
           if (pair.yes === orphan) delete pair.yes;
           if (pair.no === orphan) delete pair.no;
+          // A realized stop is the market PROVING it is hostile right now —
+          // stay out long enough for conditions to genuinely change.
+          marketDefenseCooldown.set(
+            marketId,
+            Date.now() + (stopHit ? STOP_LOSS_COOLDOWN_MS : DEFENSE_COOLDOWN_MS),
+          );
           console.log(
             `[simple-tick] ORPHAN FLATTEN (${stopHit ? "STOP-LOSS" : "grace expired"}): ` +
               `sold ${qty} ${orphan.outcome} @ $${bid.toFixed(3)} ` +
-              `cost $${Number(orphan.avg_price).toFixed(3)}${belowCost ? " LOSS" : ""} ageMin=${Math.round(orphanAgeMs / 60000)}`,
+              `cost $${Number(orphan.avg_price).toFixed(3)}${belowCost ? " LOSS" : ""} ` +
+              `ageMin=${Math.round(orphanAgeMs / 60000)}; market cooling ${
+                (stopHit ? STOP_LOSS_COOLDOWN_MS : DEFENSE_COOLDOWN_MS) / 60_000
+              }min`,
           );
         } else {
           addHeld(walletId, marketId);
@@ -1493,6 +1625,21 @@ async function runSimplePaperTickLocked(
   result.resting = (liveResting ?? []).length;
 
   // ── PHASE 2: ENTRY — post up to MAX_QUOTES_PER_TICK DN maker pairs / wallet ─
+  // HARD RULE (client architecture doc): "No two wallets hold the same position
+  // on the same market at the same time." One wallet's presence — positions OR
+  // resting orders — makes that market off-limits to every other wallet.
+  // Observed live without this: three wallets quoted the SAME market with
+  // identical ladders, one adverse move fired the SAME stop-loss three times in
+  // one second (3 × −$25.57). Pileup multiplies correlated risk while adding
+  // nothing — the wallets just split the same reward pool they'd split anyway.
+  const marketOwner = new Map<string, string>();
+  for (const [wid, mkts] of posByWallet) {
+    for (const mid of mkts.keys()) if (!marketOwner.has(mid)) marketOwner.set(mid, wid);
+  }
+  for (const [wid, mkts] of restingMarketByWallet) {
+    for (const mid of mkts) if (!marketOwner.has(mid)) marketOwner.set(mid, wid);
+  }
+
   for (const w of wallets) {
     if (w.halted) continue;
     const blocked = new Set<string>([
@@ -1501,6 +1648,16 @@ async function runSimplePaperTickLocked(
       ...(heldMarketByWallet.get(w.id) ?? []),
       ...(filledMarketByWallet.get(w.id) ?? []),
     ]);
+    for (const [mid, owner] of marketOwner) {
+      if (owner !== w.id) blocked.add(mid); // another wallet already owns it
+    }
+    // Defensive cooldowns: never walk straight back into a market we just
+    // retreated from, cancelled out of, or took a stop in.
+    const nowCd = Date.now();
+    for (const [mid, until] of marketDefenseCooldown) {
+      if (until > nowCd) blocked.add(mid);
+      else marketDefenseCooldown.delete(mid);
+    }
     let reserved = reservedByWallet.get(w.id) ?? 0;
     let quotesThisWallet = 0;
 

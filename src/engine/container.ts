@@ -25,7 +25,7 @@ import {
   type AccrueInput,
 } from "@/lib/reward-accrual.server";
 import { settleResolvedPositions } from "@/lib/paper-settlement.server";
-import { postRestingLeg } from "@/lib/paper-tick-simple.server";
+import { postRestingLeg } from "@/lib/paper-orders.server";
 import { createDecisionEngine, type DecisionConfig } from "./decision-engine";
 import { createStrategyEngine, type StrategyConfig } from "./strategy-engine";
 import type {

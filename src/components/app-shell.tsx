@@ -51,6 +51,7 @@ const navGroups: ReadonlyArray<NavGroup> = [
       { to: "/", label: "Bot Dashboard", icon: IcApps },
       { to: "/engine", label: "Live Engine", icon: IcBigData },
       { to: "/markets", label: "Markets", icon: IcChartPie },
+      { to: "/market-intelligence", label: "Market Intelligence", icon: IcAnalytics },
     ],
   },
   {
