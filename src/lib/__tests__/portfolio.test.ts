@@ -126,7 +126,9 @@ const approx = (a: number, b: number, eps = 1e-6) =>
   approx(sumEquity, p.equity);
   const w1 = p.wallets.find((w) => w.id === "w1")!;
   approx(w1.equity, 7362); // 7000 + 12 + 350
-  approx(w1.roi, ((7362 - 10000) / 10000) * 100);
+  // ROI is TRADING-only by design: estimated rewards are excluded so farming
+  // credit can never inflate "edge" (portfolio.ts tradingEquity).
+  approx(w1.roi, ((7362 - 12 - 10000) / 10000) * 100);
   approx(w1.realizedToday, 40);
   approx(w1.unrealized, 50);
 
