@@ -179,6 +179,40 @@ export function PositionsByMarket({
   const liqRows = liq.data?.rows ?? [];
   const liqWallets = new Set(liqRows.map((r) => r.walletId)).size;
 
+  // ONE card per MARKET (matching the headline count) — wallets contributing
+  // to the same book are combined, with each wallet's share listed inside.
+  // The $1/day floor stays per-wallet: Polymarket pays each ADDRESS separately,
+  // so two under-floor wallets never "add up" to a paying position.
+  const liqByMarket = useMemo(() => {
+    const groups = new Map<string, { name: string; rows: typeof liqRows }>();
+    for (const r of liqRows) {
+      const g = groups.get(r.marketId) ?? { name: r.marketName, rows: [] };
+      g.rows.push(r);
+      groups.set(r.marketId, g);
+    }
+    return [...groups.entries()]
+      .map(([marketId, g]) => {
+        const yes = +g.rows.reduce((a, r) => a + r.yesResting, 0).toFixed(2);
+        const no = +g.rows.reduce((a, r) => a + r.noResting, 0).toFixed(2);
+        const imbalance = +Math.abs(yes - no).toFixed(2);
+        return {
+          marketId,
+          name: g.name,
+          rows: g.rows,
+          yes,
+          no,
+          imbalance,
+          balanced: imbalance < 1e-6,
+          restingUsd: g.rows.reduce((a, r) => a + r.restingUsd, 0),
+          est: g.rows.reduce((a, r) => a + r.estDailyUsd, 0),
+          share: g.rows.reduce((a, r) => a + r.share, 0),
+          accrued: g.rows.reduce((a, r) => a + r.accruedTodayUsd, 0),
+          underFloor: g.rows.filter((r) => !r.clearsFloor).length,
+        };
+      })
+      .sort((a, b) => b.est - a.est);
+  }, [liqRows]);
+
   const totals = useMemo(() => {
     let yesQty = 0;
     let noQty = 0;
@@ -372,35 +406,54 @@ export function PositionsByMarket({
               </p>
             ) : (
               <div className="space-y-1.5">
-                {liqRows.map((r) => (
+                {/* One card per MARKET — the same count as the headline. */}
+                {liqByMarket.map((g) => (
                   <div
-                    key={`${r.walletId}-${r.marketId}`}
+                    key={g.marketId}
                     className="rounded-lg border border-border/40 bg-card/60 px-2.5 py-2"
-                    title={r.violations.join("; ") || r.marketName}
+                    title={g.name}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <p className="min-w-0 truncate text-xs font-medium">{r.marketName}</p>
+                      <p className="min-w-0 truncate text-xs font-medium">{g.name}</p>
                       <span
                         className={cn(
                           "shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase ring-1",
-                          r.balanced
+                          g.balanced
                             ? "bg-success/15 text-success ring-success/30"
                             : "bg-destructive/15 text-destructive ring-destructive/30",
                         )}
                       >
-                        {r.balanced ? "Δ-neutral" : `Δ ${r.imbalance}`}
+                        {g.balanced ? "Δ-neutral" : `Δ ${g.imbalance}`}
                       </span>
                     </div>
                     <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground font-num tabular-nums">
-                      <span>YES <strong className="text-foreground">{r.yesResting}</strong></span>
-                      <span>NO <strong className="text-foreground">{r.noResting}</strong></span>
-                      <span>est <strong className="text-foreground">${r.estDailyUsd.toFixed(2)}/day</strong></span>
-                      <span>share {(r.share * 100).toFixed(2)}%</span>
-                      <span className={r.clearsFloor ? "" : "text-destructive"}>
-                        {r.clearsFloor ? "≥$1 floor ✓" : "under $1 floor"}
+                      <span>YES <strong className="text-foreground">{fmtQty(g.yes)}</strong></span>
+                      <span>NO <strong className="text-foreground">{fmtQty(g.no)}</strong></span>
+                      <span><strong className="text-foreground">${g.restingUsd.toFixed(2)}</strong> in book</span>
+                      <span>est <strong className="text-foreground">${g.est.toFixed(2)}/day</strong></span>
+                      <span>share {(g.share * 100).toFixed(2)}%</span>
+                      <span className={g.underFloor === 0 ? "" : "text-destructive"}>
+                        {g.underFloor === 0
+                          ? "≥$1 floor ✓"
+                          : `${g.underFloor} wallet${g.underFloor === 1 ? "" : "s"} under $1 floor`}
                       </span>
-                      <span>accrued ${r.accruedTodayUsd.toFixed(4)}</span>
-                      <span className="text-muted-foreground/70">{r.walletLabel}</span>
+                      <span>accrued ${g.accrued.toFixed(4)}</span>
+                    </div>
+                    {/* Which wallets are providing in this book, each with its
+                        own resting YES/NO and its own $1-floor verdict. */}
+                    <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[9px] text-muted-foreground/80 font-num tabular-nums">
+                      {g.rows.map((r) => (
+                        <span
+                          key={r.walletId}
+                          className="inline-flex items-center gap-1 rounded bg-muted/40 px-1 py-0.5 ring-1 ring-border/40"
+                          title={r.violations.join("; ") || undefined}
+                        >
+                          {r.walletLabel} {fmtQty(r.yesResting)}/{fmtQty(r.noResting)}
+                          <span className={r.clearsFloor ? "text-success" : "text-destructive"}>
+                            {r.clearsFloor ? "✓" : "✗"}
+                          </span>
+                        </span>
+                      ))}
                     </div>
                   </div>
                 ))}

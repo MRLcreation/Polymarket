@@ -84,12 +84,13 @@ export function OpenOrdersPanel({
         if ((p.outcome ?? "").toUpperCase() === "NO") filledNoUsd += cost;
         else filledYesUsd += cost;
       }
-      return {
-        orders: (orders ?? []) as unknown as OpenOrderRow[],
-        labels,
-        filledYesUsd,
-        filledNoUsd,
-      };
+      // ONLY orders that are literally in the book right now: open status AND
+      // unfilled quantity remaining. Fully-consumed or stale rows never reach
+      // the count, the $ totals, or the list — display truth, no logic change.
+      const live = ((orders ?? []) as unknown as OpenOrderRow[]).filter(
+        (o) => Number(o.size) - Number(o.filled ?? 0) > 1e-9,
+      );
+      return { orders: live, labels, filledYesUsd, filledNoUsd };
     },
   });
 
