@@ -960,7 +960,6 @@ export type Database = {
           prng_seed: string | null
           proxy: string | null
           rewards_usdc: number
-          role: Database["public"]["Enums"]["wallet_role"]
           rpc: string | null
           signature_type: number | null
           source: Database["public"]["Enums"]["wallet_source"]
@@ -988,7 +987,6 @@ export type Database = {
           prng_seed?: string | null
           proxy?: string | null
           rewards_usdc?: number
-          role?: Database["public"]["Enums"]["wallet_role"]
           rpc?: string | null
           signature_type?: number | null
           source?: Database["public"]["Enums"]["wallet_source"]
@@ -1016,7 +1014,6 @@ export type Database = {
           prng_seed?: string | null
           proxy?: string | null
           rewards_usdc?: number
-          role?: Database["public"]["Enums"]["wallet_role"]
           rpc?: string | null
           signature_type?: number | null
           source?: Database["public"]["Enums"]["wallet_source"]
@@ -1199,7 +1196,6 @@ export type Database = {
         | "connection"
         | "toxic_flow"
       strategy_mode: "Delta Neutral" | "Directional" | "Passive"
-      wallet_role: "Maker" | "Taker" | "Cold"
       wallet_source: "generated" | "imported" | "watch_only"
     }
     CompositeTypes: {
@@ -1352,7 +1348,6 @@ export const Constants = {
         "toxic_flow",
       ],
       strategy_mode: ["Delta Neutral", "Directional", "Passive"],
-      wallet_role: ["Maker", "Taker", "Cold"],
       wallet_source: ["generated", "imported", "watch_only"],
     },
   },

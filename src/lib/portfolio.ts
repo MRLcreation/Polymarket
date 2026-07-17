@@ -17,7 +17,6 @@
 export type WalletRow = {
   id: string;
   label: string;
-  role: string;
   balance: number | null; // starting balance
   balance_usdc: number | null; // current cash
   rewards_usdc: number | null;
@@ -96,7 +95,6 @@ export type PortfolioPosition = {
 export type PortfolioWallet = {
   id: string;
   label: string;
-  role: string;
   startingBalance: number;
   cash: number;
   rewards: number;
@@ -310,7 +308,6 @@ export function aggregatePortfolio(input: {
     return {
       id: w.id,
       label: w.label,
-      role: w.role,
       startingBalance: starting,
       cash,
       rewards, // ESTIMATED farming credit only — do not treat as realized edge

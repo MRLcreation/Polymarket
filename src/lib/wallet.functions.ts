@@ -9,11 +9,11 @@ const PrivateKeySchema = z.string().regex(/^0x[a-fA-F0-9]{64}$/, "Private key mu
 
 /** Safe wallet projection — never returns encrypted_private_key to the client. */
 const SAFE_WALLET_SELECT =
-  "id,user_id,label,address,balance,pnl_24h,role,api_status,country,created_at,updated_at,paper_mode,network,status,balance_usdc,rewards_usdc,balance_yes,balance_no,source,funder_address,signature_type";
+  "id,user_id,label,address,balance,pnl_24h,api_status,country,created_at,updated_at,paper_mode,network,status,balance_usdc,rewards_usdc,balance_yes,balance_no,source,funder_address,signature_type";
 const SAFE_WALLET_SELECT_NO_CLOB =
-  "id,user_id,label,address,balance,pnl_24h,role,api_status,country,created_at,updated_at,paper_mode,network,status,balance_usdc,rewards_usdc,balance_yes,balance_no,source";
+  "id,user_id,label,address,balance,pnl_24h,api_status,country,created_at,updated_at,paper_mode,network,status,balance_usdc,rewards_usdc,balance_yes,balance_no,source";
 const SAFE_WALLET_SELECT_MIN =
-  "id,user_id,label,address,balance,pnl_24h,role,created_at,updated_at,paper_mode,network,status,balance_usdc,balance_yes,balance_no,source";
+  "id,user_id,label,address,balance,pnl_24h,created_at,updated_at,paper_mode,network,status,balance_usdc,balance_yes,balance_no,source";
 
 /** Load a wallet row with graceful fallback when optional columns are missing. */
 async function loadSafeWalletById(
@@ -49,7 +49,6 @@ export const generateWallet = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) =>
     z.object({
       label: z.string().min(1).max(64),
-      role: z.enum(["Maker", "Taker"]).default("Maker"),
     }).parse(d),
   )
   .handler(async ({ data, context }) => {
@@ -67,7 +66,6 @@ export const generateWallet = createServerFn({ method: "POST" })
         label: data.label,
         address: account.address,
         network: "polygon",
-        role: data.role,
         paper_mode: false,
         source: "generated",
         status: "active",
@@ -99,7 +97,6 @@ export const importWallet = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) =>
     z.object({
       label: z.string().min(1).max(64),
-      role: z.enum(["Maker", "Taker"]).default("Maker"),
       private_key: PrivateKeySchema.optional(),
       address: AddressSchema.optional(),
     }).refine((v) => !!v.private_key !== !!v.address, {
@@ -137,7 +134,6 @@ export const importWallet = createServerFn({ method: "POST" })
     if (mine) {
       const patch: Record<string, unknown> = {
         label: data.label,
-        role: data.role,
         paper_mode: false,
         status: "active",
         network: "polygon",
@@ -175,7 +171,6 @@ export const importWallet = createServerFn({ method: "POST" })
         .update({
           user_id: context.userId,
           label: data.label,
-          role: data.role,
           paper_mode: false,
           source: "imported",
           status: "active",
@@ -209,7 +204,6 @@ export const importWallet = createServerFn({ method: "POST" })
         label: data.label,
         address,
         network: "polygon",
-        role: data.role,
         paper_mode: false,
         source: data.private_key ? "imported" : "watch_only",
         encrypted_private_key: encrypted,
@@ -446,7 +440,6 @@ export const createWallet = createServerFn({ method: "POST" })
       label: z.string().min(1).max(64),
       address: AddressSchema,
       network: z.string().min(1).max(32).default("polygon"),
-      role: z.enum(["Maker", "Taker"]).default("Maker"),
       paper_mode: z.boolean().default(false),
     }).parse(d),
   )
@@ -459,7 +452,6 @@ export const createWallet = createServerFn({ method: "POST" })
         label: data.label,
         address: data.address,
         network: data.network,
-        role: data.role,
         paper_mode: data.paper_mode,
         source: "watch_only",
       })

@@ -8,6 +8,7 @@ import {
   scoreMarket,
   planDnLadder,
   chooseQuoteDepth,
+  tapeDrift,
 } from "../quote-strategy";
 import type { LiveBook, TradePrint } from "../market-data.server";
 
@@ -302,6 +303,50 @@ test("DEPTH: reward decays with depth (quadratic score), risk decays too", () =>
       "deeper rungs must never claim MORE reward",
     );
   }
+});
+
+test("DEPTH: minDepth=1 forbids the touch even on a dead-quiet book", () => {
+  // Same quiet book where the argmax would pick depth 0 — the farming floor
+  // must force it at least one tick down (the touch is the most fillable
+  // eligible price; fills are the failure mode).
+  const pick = chooseQuoteDepth({
+    ...depthBase,
+    bookYes: book([[0.5, 300]], [[0.52, 300]]),
+    trades: [],
+    minDepth: 1,
+  });
+  assert.ok(pick.depth >= 1, `minDepth must hold, got depth ${pick.depth}`);
+  assert.ok(
+    pick.evaluated.every((c) => c.depth >= 1),
+    "depth 0 must not even be evaluated",
+  );
+});
+
+// ── Trend detection from the real tape ──────────────────────────────────────
+
+test("tapeDrift measures signed drift inside the window only", () => {
+  const trades: TradePrint[] = [
+    { asset: YES, side: "SELL", price: 0.62, size: 10, timestampMs: NOW - 200 * 60_000 }, // stale
+    { asset: YES, side: "SELL", price: 0.55, size: 10, timestampMs: NOW - 50 * 60_000 },
+    { asset: "tok_other", side: "SELL", price: 0.10, size: 10, timestampMs: NOW - 20 * 60_000 },
+    { asset: YES, side: "BUY", price: 0.50, size: 10, timestampMs: NOW - 5 * 60_000 },
+  ];
+  const d = tapeDrift(trades, YES, 60 * 60_000, NOW);
+  // In-window YES prints: 0.55 → 0.50. Stale + other-token prints ignored.
+  assert.ok(d != null && Math.abs(d - -0.05) < 1e-9, `expected −0.05, got ${d}`);
+});
+
+test("tapeDrift is null on a thin tape — silence is not a trend", () => {
+  assert.equal(tapeDrift([], YES, 60 * 60_000, NOW), null);
+  assert.equal(
+    tapeDrift(
+      [{ asset: YES, side: "SELL", price: 0.5, size: 10, timestampMs: NOW - 60_000 }],
+      YES,
+      60 * 60_000,
+      NOW,
+    ),
+    null,
+  );
 });
 
 test("DEPTH: never walks out of the reward band", () => {

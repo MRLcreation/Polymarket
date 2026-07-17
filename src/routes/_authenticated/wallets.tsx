@@ -431,14 +431,12 @@ function WalletsPage() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"generate" | "import" | "watch">("generate");
   const [label, setLabel] = useState("");
-  const [role, setRole] = useState<"Maker" | "Taker">("Maker");
   const [privateKey, setPrivateKey] = useState("");
   const [address, setAddress] = useState("");
   const [generated, setGenerated] = useState<{ address: string; privateKey: string } | null>(null);
 
   function resetAdd() {
     setLabel("");
-    setRole("Maker");
     setPrivateKey("");
     setAddress("");
     setGenerated(null);
@@ -474,7 +472,7 @@ function WalletsPage() {
   });
 
   const genMut = useMutation({
-    mutationFn: () => generateWallet({ data: { label: label.trim(), role } }),
+    mutationFn: () => generateWallet({ data: { label: label.trim() } }),
     onSuccess: (res) => {
       setGenerated({ address: res.address, privateKey: res.privateKey });
       toast.success("Wallet generated — save your private key now");
@@ -488,7 +486,6 @@ function WalletsPage() {
       importWallet({
         data: {
           label: label.trim(),
-          role,
           ...(tab === "import" ? { private_key: pkNormalized } : { address: addrTrim }),
         },
       }),
@@ -830,19 +827,6 @@ function WalletsPage() {
                           placeholder="My trading wallet"
                         />
                       </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="role">Role</Label>
-                        <select
-                          id="role"
-                          value={role}
-                          onChange={(e) => setRole(e.target.value as "Maker" | "Taker")}
-                          className="w-full rounded-md bg-muted/40 px-2 py-1.5 text-sm ring-1 ring-border"
-                        >
-                          <option value="Maker">Maker</option>
-                          <option value="Taker">Taker</option>
-                        </select>
-                      </div>
-
                       <TabsContent value="generate" className="m-0 text-xs text-muted-foreground">
                         A fresh Polygon keypair is created in the server. The private key is shown
                         to you once — copy it to a safe place. We store only the address.
@@ -1996,7 +1980,6 @@ function LiveWalletProCard({
     label: string;
     address: string | null;
     network?: string | null;
-    role?: string | null;
     status: string;
     source?: string | null;
     balance_usdc?: number | null;

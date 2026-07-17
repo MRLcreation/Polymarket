@@ -35,6 +35,7 @@ import { RewardsFarmingCard } from "@/components/rewards-farming-card";
 import { PortfolioSummary } from "@/components/portfolio-summary";
 import { WalletReconciliation } from "@/components/wallet-reconciliation";
 import { PositionsByMarket } from "@/components/positions-by-market";
+import { OpenOrdersPanel } from "@/components/open-orders-panel";
 import { getMarketIntelligence } from "@/lib/market-intelligence.functions";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
@@ -250,6 +251,9 @@ function Overview() {
           <BotActivityFeed mode={mode} className="w-full h-full min-h-0 max-h-full" />
         </div>
       </div>
+
+      {/* Limit orders + hedges + traded volume — the operator's order desk */}
+      <OpenOrdersPanel mode={mode} />
 
       <WalletReconciliation mode={mode} />
     </div>

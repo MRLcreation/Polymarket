@@ -51,7 +51,6 @@ type StrategyRow = {
 type WalletRow = {
   id: string;
   label: string;
-  role: string;
   paper_mode: boolean;
   status: string;
   strategy_settings: StrategyRow | StrategyRow[] | null;
@@ -83,7 +82,7 @@ function StrategyPage() {
       const { data, error } = await supabase
         .from("wallets")
         .select(
-          "id,label,role,paper_mode,status,strategy_settings(mode,engine_running,extreme_odds_override,lambda_dir,daily_loss_limit,exposure_limit,order_cap,deploy_fraction,markets_per_tick,entry_fill_secs,close_after_secs)",
+          "id,label,paper_mode,status,strategy_settings(mode,engine_running,extreme_odds_override,lambda_dir,daily_loss_limit,exposure_limit,order_cap,deploy_fraction,markets_per_tick,entry_fill_secs,close_after_secs)",
         )
         .eq("user_id", auth.user.id)
         .eq("status", "active")
@@ -351,7 +350,8 @@ function StrategyPage() {
     mutationFn: async () => runWipe({}),
     onSuccess: (r) => {
       toast.success(
-        `Account wiped — ${r.wiped} paper wallet(s) removed; starter wallets reseeded.`,
+        `Account wiped clean — ${r.wiped} old wallet(s) and ALL their data removed (verified 0 rows left), ` +
+          `${r.seeded} fresh starter wallets at $10,000 each, engines off.`,
       );
       setWalletId(null);
       void qc.invalidateQueries();

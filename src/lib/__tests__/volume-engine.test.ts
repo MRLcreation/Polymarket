@@ -33,7 +33,7 @@ const approx = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `expe
   const NOW = Date.UTC(2026, 6, 2, 12, 0, 0);
   const ago = (ms: number) => new Date(NOW - ms).toISOString();
   const wallets: WalletRow[] = [
-    { id: "w", label: "P", role: "maker", balance: 100, balance_usdc: 100, rewards_usdc: 0, pnl_24h: 0 },
+    { id: "w", label: "P", balance: 100, balance_usdc: 100, rewards_usdc: 0, pnl_24h: 0 },
   ];
   const trades: TradeRow[] = [
     { wallet_id: "w", pnl: 0, side: "BUY", price: 0.5, size: 100, executed_at: ago(1_000) }, // 50, today

@@ -31,7 +31,6 @@ export type SafeWalletRow = {
   address: string;
   balance: number;
   pnl_24h: number;
-  role: string;
   api_status: string | null;
   country: string | null;
   created_at: string;
@@ -73,7 +72,6 @@ function normalizeWalletRow(raw: Record<string, unknown>): SafeWalletRow {
     address: addr,
     balance: Number(raw.balance ?? 0) || 0,
     pnl_24h: Number(raw.pnl_24h ?? 0) || 0,
-    role: String(raw.role ?? "Maker"),
     api_status: api,
     country: (raw.country as string | null) ?? null,
     created_at: String(raw.created_at ?? new Date().toISOString()),
@@ -105,9 +103,9 @@ export const listMyWallets = createServerFn({ method: "POST" })
   .handler(async ({ context }): Promise<SafeWalletRow[]> => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const fullSelect =
-      "id,user_id,label,address,balance,pnl_24h,role,api_status,country,created_at,updated_at,paper_mode,network,status,balance_usdc,rewards_usdc,balance_yes,balance_no,source,funder_address,signature_type";
+      "id,user_id,label,address,balance,pnl_24h,api_status,country,created_at,updated_at,paper_mode,network,status,balance_usdc,rewards_usdc,balance_yes,balance_no,source,funder_address,signature_type";
     const safeSelect =
-      "id,user_id,label,address,balance,pnl_24h,role,created_at,updated_at,paper_mode,network,status,balance_usdc,balance_yes,balance_no,source";
+      "id,user_id,label,address,balance,pnl_24h,created_at,updated_at,paper_mode,network,status,balance_usdc,balance_yes,balance_no,source";
 
     let data: Record<string, unknown>[] | null = null;
     let error: { message: string } | null = null;
@@ -179,7 +177,7 @@ export const fetchMyPortfolio = createServerFn({ method: "POST" })
 
     const { data: walletRows, error: wErr } = await supabaseAdmin
       .from("wallets")
-      .select("id,label,role,balance,balance_usdc,rewards_usdc,pnl_24h,address,status")
+      .select("id,label,balance,balance_usdc,rewards_usdc,pnl_24h,address,status")
       .eq("user_id", userId)
       .eq("paper_mode", isPaper)
       .order("created_at");
@@ -209,27 +207,23 @@ export const fetchMyPortfolio = createServerFn({ method: "POST" })
 
     // If no paper wallets, try seed via admin insert of defaults
     if (isPaper && wallets.length === 0) {
-      const seeds = [
-        { label: "Paper Maker", role: "Maker" as const, balance: 10000, balance_usdc: 10000 },
-        { label: "Paper Taker", role: "Taker" as const, balance: 5000, balance_usdc: 5000 },
-      ];
-      for (const s of seeds) {
+      // Mirror seed_paper_wallets(): three identical balance-only wallets.
+      for (let i = 1; i <= 3; i++) {
         await supabaseAdmin.from("wallets").insert({
           user_id: userId,
-          label: s.label,
-          role: s.role,
-          address: `paper-${userId.slice(0, 8)}-${s.role.toLowerCase()}`,
+          label: `wallet-${i}`,
+          address: `paper-${userId.slice(0, 8)}-${i}`,
           paper_mode: true,
           network: "paper",
           status: "active",
-          balance: s.balance,
-          balance_usdc: s.balance_usdc,
+          balance: 10000,
+          balance_usdc: 10000,
           source: "generated",
         });
       }
       const { data: again } = await supabaseAdmin
         .from("wallets")
-        .select("id,label,role,balance,balance_usdc,rewards_usdc,pnl_24h,address,status")
+        .select("id,label,balance,balance_usdc,rewards_usdc,pnl_24h,address,status")
         .eq("user_id", userId)
         .eq("paper_mode", true)
         .order("created_at");
@@ -302,7 +296,6 @@ export const fetchMyPortfolio = createServerFn({ method: "POST" })
       wallets: wallets.map((w) => ({
         id: w.id,
         label: w.label,
-        role: w.role,
         balance: w.balance,
         balance_usdc: w.balance_usdc,
         rewards_usdc: w.rewards_usdc ?? 0,

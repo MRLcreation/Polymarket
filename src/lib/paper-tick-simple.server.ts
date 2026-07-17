@@ -42,6 +42,7 @@ import {
   flowPerMinute,
   planDnLadder,
   scoreMarket,
+  tapeDrift,
 } from "./quote-strategy";
 import {
   competingQMin,
@@ -165,6 +166,35 @@ const ORPHAN_GRACE_MS = 45 * 60_000; // give the resting hedge a real chance
 // trend is real — cap the loss immediately instead of riding it toward $0.
 const ORPHAN_STOP_LOSS = 0.04;
 
+// ── SURVIVAL RULES: "never lose" as entry arithmetic ────────────────────────
+// Every realized loss in the ledger is an orphan repair (a one-leg fill that
+// had to be stopped out). Prevention at ENTRY is the only cheap place to fight
+// it, so entry enforces four rules:
+//   NEVER AT THE TOUCH  quotes rest ≥ this many ticks below best bid. The
+//                       touch is the single most fillable eligible price, and
+//                       for a reward farmer a fill is the failure mode.
+//   TREND GATE          don't quote a book that moved most of a reward band in
+//                       the last hour — orphan stops concentrate in trends
+//                       (the falling leg fills; the other never does).
+//   SURVIVAL GATE       expected repair cost per share per day
+//                       (pFill/day × P(stop|fill) × stop cost) must stay under
+//                       SURVIVE_REPAIR_FRACTION of the reward rate per share,
+//                       and the resting EV itself must be positive. Markets
+//                       that fail this cannot be farmed profitably at ANY
+//                       size — the ratio is size-independent — so skip them.
+//   SINGLE-EVENT CAP    one worst-case orphan stop may cost at most this many
+//                       dollars; sizes shrink to fit (505-share stops cost
+//                       −$25.57 each — capped size bounds that to −$10). If a
+//                       market's reward min_size can't fit under the cap, the
+//                       market is skipped rather than the cap raised.
+const FARM_MIN_DEPTH_TICKS = 1;
+const TREND_WINDOW_MS = 60 * 60_000;
+const TREND_MAX_DRIFT_FRAC = 0.75; // |drift| > 75% of the reward band = trending
+const ORPHAN_WORST_LOSS_PER_SHARE = ORPHAN_STOP_LOSS + 0.01; // stop + flatten slip
+const STOP_GIVEN_FILL = 0.35; // prior: share of one-leg fills that end at the stop
+const SURVIVE_REPAIR_FRACTION = 0.5; // repair may eat at most half the harvest
+const MAX_SINGLE_EVENT_LOSS_USD = 10;
+
 // ── Predict Future Risk (pre-fill retreat) ──────────────────────────────────
 // When the tape says one leg of a resting pair will be reached by taker flow
 // within RETREAT_FILL_ETA_MIN minutes while the other leg is nowhere close
@@ -194,44 +224,49 @@ const STOP_LOSS_COOLDOWN_MS = 60 * 60_000; // a realized stop = proven hostile
 /** In-process per-user lock so browser + worker + cron cannot double-tick. */
 const userTickLocks = new Map<string, Promise<unknown>>();
 
+/** The no-op result a skipped tick reports (concurrent tick or lease held). */
+function zeroTickResult(): SimpleTickResult {
+  return {
+    ok: true,
+    ticks: 0,
+    fills: 0,
+    placed: 0,
+    quoted: 0,
+    makerFills: 0,
+    cancelled: 0,
+    rewards: 0,
+    entries: 0,
+    exits: 0,
+    skipped: 0,
+    resting: 0,
+    booksReal: 0,
+    booksSynthetic: 0,
+    scanned: 0,
+    noRealBooks: 0,
+    held: 0,
+    rehedges: 0,
+    emergencyFlattens: 0,
+    riskHalts: 0,
+    hedgedNeverLoseMarkets: 0,
+    directionalMarkets: 0,
+    bestSetPrice: null,
+    bestName: null,
+    settled: 0,
+    settledWins: 0,
+    settledLosses: 0,
+    realizedPnl: 0,
+    gasPaid: 0,
+    rewardsPaid: 0,
+    rewardsForfeited: 0,
+    riskRetreats: 0,
+  };
+}
+
 async function withUserTickLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
   // Serialize ticks per user; skip if already running (no queue pile-up / hang).
   if (userTickLocks.has(userId)) {
     console.warn(`[simple-tick] skip concurrent tick user=${userId.slice(0, 8)}`);
-    return {
-      ok: true,
-      ticks: 0,
-      fills: 0,
-      placed: 0,
-      quoted: 0,
-      makerFills: 0,
-      cancelled: 0,
-      rewards: 0,
-      entries: 0,
-      exits: 0,
-      skipped: 0,
-      resting: 0,
-      booksReal: 0,
-      booksSynthetic: 0,
-      scanned: 0,
-      noRealBooks: 0,
-      held: 0,
-      rehedges: 0,
-      emergencyFlattens: 0,
-      riskHalts: 0,
-      hedgedNeverLoseMarkets: 0,
-      directionalMarkets: 0,
-      bestSetPrice: null,
-      bestName: null,
-      settled: 0,
-      settledWins: 0,
-      settledLosses: 0,
-      realizedPnl: 0,
-      gasPaid: 0,
-      rewardsPaid: 0,
-      rewardsForfeited: 0,
-      riskRetreats: 0,
-    } as T;
+    return zeroTickResult() as T;
   }
   let release!: () => void;
   const gate = new Promise<void>((r) => {
@@ -446,11 +481,64 @@ async function fillTakerLeg(
   return { ok: true };
 }
 
+/** Unique per PROCESS. The in-process lock stops re-entry inside one process;
+ *  the DB lease (claim_tick_lease) arbitrates ACROSS processes — dev server,
+ *  worker loop and cron all pass through the same Postgres row. Without it,
+ *  two processes ticking the same instant both pass every entry gate and place
+ *  identical duplicate orders (observed: 2× BUY YES 510 @ 0.750, same second). */
+const TICK_HOLDER = `tick-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+const TICK_LEASE_TTL_MS = 120_000;
+
 export async function runSimplePaperTick(
   sb: SupabaseClient<Database>,
   userId: string,
 ): Promise<SimpleTickResult> {
-  return withUserTickLock(userId, () => runSimplePaperTickLocked(sb, userId));
+  return withUserTickLock(userId, async () => {
+    // Untyped call: the RPC ships in migration 20260717000000_tick_lease.sql
+    // and the generated Database types can't be refreshed while that hasn't
+    // been applied. Shape is claim(user, holder, ttl) → boolean.
+    const rpc = sb.rpc.bind(sb) as (
+      fn: string,
+      args: Record<string, unknown>,
+    ) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
+
+    let leased = false;
+    try {
+      const { data, error } = await rpc("claim_tick_lease", {
+        p_user_id: userId,
+        p_holder: TICK_HOLDER,
+        p_ttl_ms: TICK_LEASE_TTL_MS,
+      });
+      if (error) throw new Error(error.message);
+      leased = data === true;
+      if (!leased) {
+        console.warn(
+          `[simple-tick] DB tick lease held by another process — skip user=${userId.slice(0, 8)}`,
+        );
+        return zeroTickResult();
+      }
+    } catch (e) {
+      // Lease infrastructure missing (migration not applied yet) → fail OPEN,
+      // loudly: a running bot with a known race beats a silently dead bot.
+      // Once the migration is applied this path never fires.
+      console.warn(
+        "[simple-tick] tick lease unavailable — apply 20260717000000_tick_lease.sql:",
+        (e as Error).message,
+      );
+    }
+
+    try {
+      return await runSimplePaperTickLocked(sb, userId);
+    } finally {
+      if (leased) {
+        try {
+          await rpc("release_tick_lease", { p_user_id: userId, p_holder: TICK_HOLDER });
+        } catch {
+          /* lease expires on its own — never let release failure break a tick */
+        }
+      }
+    }
+  });
 }
 
 async function runSimplePaperTickLocked(
@@ -1640,6 +1728,33 @@ async function runSimplePaperTickLocked(
     for (const mid of mkts) if (!marketOwner.has(mid)) marketOwner.set(mid, wid);
   }
 
+  // GLOBAL occupancy — the whole FARM, not just this user. The tick runs per
+  // user, so per-user ownership cannot see the other users' wallets hunting
+  // the SAME ranked list; they all pick the same top market and take the same
+  // stop N times for a reward pool they'd have split anyway (observed:
+  // −$30.95 × 4 on NVIDIA in 2 seconds — four wallets, three users).
+  // First claimant farm-wide keeps a market; everyone else takes the next one.
+  const myWalletIds = new Set(walletIds);
+  const foreignOccupied = new Set<string>();
+  try {
+    const [farmOrders, farmPos] = await Promise.all([
+      sb
+        .from("orders")
+        .select("wallet_id,market_id")
+        .eq("paper", true)
+        .in("status", ["Open", "PartiallyFilled"]),
+      sb.from("positions").select("wallet_id,market_id").eq("status", "open").gt("quantity", 0),
+    ]);
+    for (const r of farmOrders.data ?? []) {
+      if (!myWalletIds.has(r.wallet_id) && r.market_id) foreignOccupied.add(r.market_id);
+    }
+    for (const r of farmPos.data ?? []) {
+      if (!myWalletIds.has(r.wallet_id) && r.market_id) foreignOccupied.add(r.market_id);
+    }
+  } catch (e) {
+    console.warn("[simple-tick] farm-wide occupancy check failed (continuing):", (e as Error).message);
+  }
+
   for (const w of wallets) {
     if (w.halted) continue;
     const blocked = new Set<string>([
@@ -1651,6 +1766,7 @@ async function runSimplePaperTickLocked(
     for (const [mid, owner] of marketOwner) {
       if (owner !== w.id) blocked.add(mid); // another wallet already owns it
     }
+    for (const mid of foreignOccupied) blocked.add(mid); // another USER's wallet owns it
     // Defensive cooldowns: never walk straight back into a market we just
     // retreated from, cancelled out of, or took a stop in.
     const nowCd = Date.now();
@@ -1767,6 +1883,20 @@ async function runSimplePaperTickLocked(
         continue;
       }
 
+      // ── TREND GATE: never quote a book that is visibly on the move ────────
+      // A DN pair in a trending market fills exactly one leg — the falling one.
+      // The tape is the judge: real prints, not indicators.
+      const drift = tapeDrift(tape, m.clob_token_id_yes, TREND_WINDOW_MS);
+      if (drift != null && Math.abs(drift) > maxSpread * TREND_MAX_DRIFT_FRAC) {
+        console.log(
+          `[simple-tick] TREND GATE skip "${(m.name ?? "").slice(0, 36)}" — ` +
+            `YES moved ${(drift * 100).toFixed(1)}¢ in ${TREND_WINDOW_MS / 60_000}min ` +
+            `(band ${(maxSpread * 100).toFixed(1)}¢)`,
+        );
+        result.skipped++;
+        continue;
+      }
+
       // Two paired BUY LIMIT prices AT the bid (equal qty, depth-capped), only
       // when bidYes + bidNo < $1.00 → the set is bought for < $1 so it can sell at
       // ≥ cost later (never lose). MAKER order: it rests until the market trades
@@ -1826,13 +1956,15 @@ async function runSimplePaperTickLocked(
         trades: tape,
         yesTokenId: m.clob_token_id_yes,
         ttlMinutes: QUOTE_TTL_MS / 60_000,
+        minDepth: FARM_MIN_DEPTH_TICKS,
       });
-      let topYes = +(qY.price - depthPick.depth * tickY).toFixed(6);
-      let topNo = +(qN.price - depthPick.depth * tickN).toFixed(6);
-      // Never let depth selection walk a leg out of the tradable band.
+      const topYes = +(qY.price - depthPick.depth * tickY).toFixed(6);
+      const topNo = +(qN.price - depthPick.depth * tickN).toFixed(6);
+      // Depth walked a leg out of the tradable band → this market cannot be
+      // quoted at a survivable depth. Skip it; NEVER fall back to the touch.
       if (topYes < MID_MIN || topNo < MID_MIN) {
-        topYes = qY.price;
-        topNo = qN.price;
+        result.skipped++;
+        continue;
       }
       if (depthPick.depth > 0) {
         console.log(
@@ -1842,12 +1974,44 @@ async function runSimplePaperTickLocked(
         );
       }
 
+      // ── SURVIVAL GATE: rewards must provably dominate repair costs ────────
+      // Both reward and repair scale ~linearly with size here, so this ratio is
+      // a property of the MARKET at this depth, not of our size: if it fails,
+      // no sizing can fix it — walk away.
+      const ttlDays = QUOTE_TTL_MS / 86_400_000;
+      const pFillDay = Math.min(1, depthPick.ev.fillProbability / ttlDays);
+      const rewardPerShareDay = depthPick.estDailyUsd / Math.max(1, qY.size);
+      const repairPerShareDay = pFillDay * STOP_GIVEN_FILL * ORPHAN_WORST_LOSS_PER_SHARE;
+      if (!(depthPick.ev.netEV > 0) || repairPerShareDay > SURVIVE_REPAIR_FRACTION * rewardPerShareDay) {
+        console.log(
+          `[simple-tick] SURVIVAL GATE skip "${(m.name ?? "").slice(0, 36)}" — ` +
+            `repair $${(repairPerShareDay * 1000).toFixed(2)}/1k-sh/day vs ` +
+            `reward $${(rewardPerShareDay * 1000).toFixed(2)}/1k-sh/day ` +
+            `(pFill/day ${(pFillDay * 100).toFixed(0)}%, netEV $${depthPick.ev.netEV.toFixed(3)})`,
+        );
+        result.skipped++;
+        continue;
+      }
+
+      // ── SINGLE-EVENT CAP: bound the worst orphan stop in dollars ──────────
+      const surviveCap = Math.floor(MAX_SINGLE_EVENT_LOSS_USD / ORPHAN_WORST_LOSS_PER_SHARE);
+      if (surviveCap < minSize) {
+        // Reward eligibility demands more size than the loss cap allows.
+        console.log(
+          `[simple-tick] SIZE CAP skip "${(m.name ?? "").slice(0, 36)}" — ` +
+            `min_size ${minSize} sh > cap ${surviveCap} sh (worst stop > $${MAX_SINGLE_EVENT_LOSS_USD})`,
+        );
+        result.skipped++;
+        continue;
+      }
+      const qtyPerLeg = Math.min(qY.size, surviveCap);
+
       // ── L13 multi-level ladder: split the pair across price levels ────────
       // Deeper-heavy (spec: 500 @ best, 1000 @ −1, 1500 @ −2): deeper rungs
       // survive mid-drift and absorb adverse sweeps with less size up front.
       // Every rung keeps IDENTICAL qty on both legs — each is delta-neutral.
       const ladderPlan = planDnLadder({
-        qtyPerLeg: qY.size,
+        qtyPerLeg,
         topYes,
         topNo,
         tickYes: tickY,
@@ -1918,13 +2082,18 @@ async function runSimplePaperTickLocked(
       quotesThisWallet++;
       reserved += placedCost;
       blocked.add(m.id);
+      // Register ownership IMMEDIATELY — marketOwner was built at tick start,
+      // so without this the NEXT wallet in this same tick sees the market as
+      // unowned and quotes it too (observed: two wallets of one user placing
+      // the identical pair 4 seconds apart).
+      marketOwner.set(m.id, w.id);
       console.log(
         `[simple-tick] LADDER ${placedLevels}/${ladderPlan.length} rungs — market score ${mq.score} ` +
           `(est $${mq.estDailyUsd.toFixed(2)}/day, share ${(mq.estShare * 100).toFixed(3)}%)`,
       );
-      const setPrice = qY.price + qN.price;
+      const setPrice = topYes + topNo;
       console.log(
-        `[simple-tick] PAIR QUOTE (limit @ bid): ${qY.size} YES @ $${qY.price} + ${qN.size} NO @ $${qN.price} (set $${setPrice.toFixed(3)}) — "${(m.name ?? "").slice(0, 40)}" wallet=${w.id.slice(0, 8)}`,
+        `[simple-tick] PAIR QUOTE (maker, ${depthPick.depth} tick(s) deep): ${qtyPerLeg} YES @ $${topYes} + ${qtyPerLeg} NO @ $${topNo} (set $${setPrice.toFixed(3)}) — "${(m.name ?? "").slice(0, 40)}" wallet=${w.id.slice(0, 8)}`,
       );
 
       // Score the resting pair against Polymarket's official reward program.
@@ -1940,9 +2109,9 @@ async function runSimplePaperTickLocked(
           paper: true,
           ratePerDay: rate,
           intervalSec: PAPER_TICK_INTERVAL_SEC,
-          yesPrice: qY.price,
-          noPrice: qN.price,
-          size: qY.size,
+          yesPrice: topYes,
+          noPrice: topNo,
+          size: qtyPerLeg,
           bookYes: bookY,
           bookNo: bookN,
           rewardsMaxSpread: maxSpread,

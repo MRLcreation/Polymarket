@@ -24,7 +24,7 @@ const approx = (a: number, b: number, eps = 1e-6) =>
 // ─────────────────────────────────────────────────────────────────────────
 {
   const wallets: WalletRow[] = [
-    { id: "w", label: "Prime", role: "maker", balance: 10000, balance_usdc: 9768, rewards_usdc: 0, pnl_24h: 8 },
+    { id: "w", label: "Prime", balance: 10000, balance_usdc: 9768, rewards_usdc: 0, pnl_24h: 8 },
   ];
   const positions: PositionRow[] = [
     { id: "p", wallet_id: "w", market_id: "m1", quantity: 800, avg_price: 0.30, last_mark: 0.35, entry_time: ago(3_600_000), side: "BUY", outcome: "YES", market_name: "BTC > 60k" },
@@ -59,7 +59,7 @@ const approx = (a: number, b: number, eps = 1e-6) =>
 // ─────────────────────────────────────────────────────────────────────────
 {
   const wallets: WalletRow[] = [
-    { id: "w", label: "Prime", role: "maker", balance: 10000, balance_usdc: 4768, rewards_usdc: 0, pnl_24h: 8 },
+    { id: "w", label: "Prime", balance: 10000, balance_usdc: 4768, rewards_usdc: 0, pnl_24h: 8 },
   ];
   const positions: PositionRow[] = [
     { id: "p", wallet_id: "w", market_id: "m1", quantity: 800, avg_price: 0.30, last_mark: 0.35, entry_time: ago(3_600_000), side: "BUY", outcome: "YES", market_name: "BTC > 60k" },
@@ -74,8 +74,8 @@ const approx = (a: number, b: number, eps = 1e-6) =>
 // ─────────────────────────────────────────────────────────────────────────
 {
   const wallets: WalletRow[] = [
-    { id: "w1", label: "Prime Maker", role: "maker", balance: 10000, balance_usdc: 7000, rewards_usdc: 12, pnl_24h: 150 },
-    { id: "w2", label: "Directional Alpha", role: "taker", balance: 10000, balance_usdc: 9500, rewards_usdc: 0, pnl_24h: -30 },
+    { id: "w1", label: "Prime Maker", balance: 10000, balance_usdc: 7000, rewards_usdc: 12, pnl_24h: 150 },
+    { id: "w2", label: "Directional Alpha", balance: 10000, balance_usdc: 9500, rewards_usdc: 0, pnl_24h: -30 },
   ];
   const positions: PositionRow[] = [
     { id: "p1", wallet_id: "w1", market_id: "mA", quantity: 1000, avg_price: 0.30, last_mark: 0.35, entry_time: ago(3_600_000), side: "BUY", outcome: "YES", market_name: "BTC > 60k" },
@@ -145,7 +145,7 @@ const approx = (a: number, b: number, eps = 1e-6) =>
 // ─────────────────────────────────────────────────────────────────────────
 {
   const wallets: WalletRow[] = [
-    { id: "w", label: "Prime", role: "maker", balance: 10000, balance_usdc: 9400, rewards_usdc: 0, pnl_24h: 0 },
+    { id: "w", label: "Prime", balance: 10000, balance_usdc: 9400, rewards_usdc: 0, pnl_24h: 0 },
   ];
   const positions: PositionRow[] = [
     { id: "y", wallet_id: "w", market_id: "m", quantity: 1000, avg_price: 0.30, last_mark: 0.35, entry_time: ago(1000), side: "BUY", outcome: "YES", market_name: "M" },
@@ -170,7 +170,7 @@ const approx = (a: number, b: number, eps = 1e-6) =>
 {
   const NOW2 = Date.UTC(2026, 6, 10, 12, 0, 0); // 2026-07-10
   const wallets: WalletRow[] = [
-    { id: "w", label: "P", role: "maker", balance: 100, balance_usdc: 100, rewards_usdc: 0, pnl_24h: 8 },
+    { id: "w", label: "P", balance: 100, balance_usdc: 100, rewards_usdc: 0, pnl_24h: 8 },
   ];
   const trades: TradeRow[] = [
     // Legacy demo era (before 2026-07-04 10:30Z): manufactured profit.

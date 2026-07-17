@@ -35,7 +35,7 @@ export const Route = createFileRoute("/api/public/strategy")({
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const { data: wallet } = await supabaseAdmin
           .from("wallets")
-          .select("id, label, address, role, balance, paper_mode, api_status, strategy_settings(*)")
+          .select("id, label, address, balance, paper_mode, api_status, strategy_settings(*)")
           .eq("address", address)
           .maybeSingle();
 

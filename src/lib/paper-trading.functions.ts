@@ -187,7 +187,7 @@ export async function runPaperTickForUser(
 
   const { data: wallets } = await sb
     .from("wallets")
-    .select("id,user_id,balance_usdc,paper_mode,status,role")
+    .select("id,user_id,balance_usdc,paper_mode,status")
     .eq("user_id", userId)
     .eq("paper_mode", true)
     .eq("status", "active");
@@ -1263,16 +1263,27 @@ export const resetPaperState = createServerFn({ method: "POST" })
     return { ok: true, wallets: ids.length };
   });
 
-// FULL account wipe: delete every paper-mode row this user owns (trades,
-// orders, positions, rewards, risk events, wallet activity/transactions,
-// strategy settings, wallets themselves), then re-seed the 3 starter paper
-// wallets from scratch. Live wallets and the auth account are untouched.
+// FULL account wipe: a totally fresh paper account, PROVEN. Deletes every row
+// in every real table that stores paper-wallet or paper-user data (verified
+// against information_schema — wallet_position_summary is a VIEW over
+// positions, so it empties automatically), VERIFIES zero rows survived, then
+// re-seeds the 3 starter wallets and normalizes every balance field. A wipe
+// that silently leaves rows behind is exactly the bug this button shipped
+// with once already — hence the verify step throws instead of pretending.
+// Live wallets and the auth account are untouched.
 export const wipeAndReseedAccount = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     // Service role — same reliability as resetPaperState (client RLS can block deletes)
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const sb = supabaseAdmin;
+    // Tables newer than the generated Database types (e.g. tick_leases) need
+    // an untyped door; everything else stays on the typed client.
+    const raw = sb as unknown as {
+      from: (t: string) => {
+        delete: () => { eq: (c: string, v: string) => PromiseLike<{ error: { message: string } | null }> };
+      };
+    };
     const { data: wallets, error: wErr } = await sb
       .from("wallets")
       .select("id")
@@ -1280,55 +1291,103 @@ export const wipeAndReseedAccount = createServerFn({ method: "POST" })
       .eq("paper_mode", true);
     if (wErr) throw new Error(wErr.message);
     const ids = (wallets ?? []).map((w) => w.id);
+
+    const walletScoped = [
+      "trades",
+      "orders",
+      "positions",
+      "rewards",
+      "risk_events",
+      "wallet_activity",
+      "wallet_transactions",
+      "wallet_balances",
+      "wallet_chain_state",
+      "external_fills",
+      "strategy_settings",
+      "worker_heartbeats",
+    ] as const;
+
     if (ids.length > 0) {
-      const deletions = [
-        sb.from("trades").delete().in("wallet_id", ids),
-        sb.from("orders").delete().in("wallet_id", ids),
-        sb.from("positions").delete().in("wallet_id", ids),
-        sb.from("rewards").delete().in("wallet_id", ids),
-        sb.from("risk_events").delete().in("wallet_id", ids),
-        sb.from("wallet_activity").delete().in("wallet_id", ids),
-        sb.from("wallet_transactions").delete().in("wallet_id", ids),
-        sb.from("wallet_balances").delete().in("wallet_id", ids),
-        sb.from("wallet_chain_state").delete().in("wallet_id", ids),
-        sb.from("external_fills").delete().in("wallet_id", ids),
-        sb.from("strategy_settings").delete().in("wallet_id", ids),
-      ];
-      const results = await Promise.all(deletions);
+      const results = await Promise.all(
+        walletScoped.map((t) => sb.from(t).delete().in("wallet_id", ids)),
+      );
       const firstError = results.find((r) => r.error)?.error;
       if (firstError) throw new Error(firstError.message);
       const { error: delW } = await sb.from("wallets").delete().in("id", ids);
       if (delW) throw new Error(delW.message);
     }
-    // Seed via user-scoped RPC (auth.uid())
+
+    // User-scoped leftovers a fresh account must not inherit: copy-trading
+    // queues/targets and the engine's tick lease.
+    await Promise.all([
+      raw.from("copy_queue").delete().eq("user_id", context.userId),
+      raw.from("copy_targets").delete().eq("user_id", context.userId),
+      raw.from("tick_leases").delete().eq("user_id", context.userId),
+    ]);
+
+    // VERIFY: count survivors in every wiped table. Zero or we throw loudly.
+    if (ids.length > 0) {
+      const leftovers: string[] = [];
+      for (const t of walletScoped) {
+        const { count } = await sb
+          .from(t)
+          .select("*", { count: "exact", head: true })
+          .in("wallet_id", ids);
+        if ((count ?? 0) > 0) leftovers.push(`${t}:${count}`);
+      }
+      const { count: wLeft } = await sb
+        .from("wallets")
+        .select("*", { count: "exact", head: true })
+        .in("id", ids);
+      if ((wLeft ?? 0) > 0) leftovers.push(`wallets:${wLeft}`);
+      if (leftovers.length > 0) {
+        throw new Error(`Wipe incomplete — rows survived in ${leftovers.join(", ")}`);
+      }
+    }
+
+    // Seed via user-scoped RPC (auth.uid()) and verify it actually produced wallets.
     const { error: seedErr } = await context.supabase.rpc("ensure_my_paper_wallets");
     if (seedErr) throw new Error(seedErr.message);
-
-    // Force every re-seeded paper wallet to identical DN config, engines OFF.
     const { data: seeded } = await sb
       .from("wallets")
       .select("id")
       .eq("user_id", context.userId)
       .eq("paper_mode", true);
     const seedIds = (seeded ?? []).map((w) => w.id);
-    if (seedIds.length > 0) {
-      for (const wid of seedIds) {
-        await sb.from("strategy_settings").upsert(
-          {
-            wallet_id: wid,
-            mode: "delta_neutral",
-            engine_running: false,
-            extreme_odds_override: true,
-            exposure_limit: 5000,
-            daily_loss_limit: 500,
-            order_cap: 200,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "wallet_id" },
-        );
-      }
+    if (seedIds.length === 0) throw new Error("Reseed produced no paper wallets");
+
+    // Brand-new-account numbers, explicitly: starter cash, zero inventory,
+    // zero rewards, zero PnL — never trust column defaults for this.
+    const { error: zeroErr } = await sb
+      .from("wallets")
+      .update({
+        balance: 10000,
+        balance_usdc: 10000,
+        balance_yes: 0,
+        balance_no: 0,
+        rewards_usdc: 0,
+        pnl_24h: 0,
+      })
+      .in("id", seedIds);
+    if (zeroErr) throw new Error(zeroErr.message);
+
+    // Force every re-seeded paper wallet to identical DN config, engines OFF.
+    for (const wid of seedIds) {
+      await sb.from("strategy_settings").upsert(
+        {
+          wallet_id: wid,
+          mode: "delta_neutral",
+          engine_running: false,
+          extreme_odds_override: true,
+          exposure_limit: 5000,
+          daily_loss_limit: 500,
+          order_cap: 200,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "wallet_id" },
+      );
     }
-    return { ok: true, wiped: ids.length };
+    return { ok: true, wiped: ids.length, seeded: seedIds.length, verified: true };
   });
 
 function hashId(s: string): number {

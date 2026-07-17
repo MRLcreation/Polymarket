@@ -106,7 +106,7 @@ export function PaperSimPanel() {
       const { data: auth } = await supabase.auth.getUser();
       if (!auth.user) return [];
       const { data: ws } = await supabase
-        .from("wallets").select("id,label,role,balance_usdc")
+        .from("wallets").select("id,label,balance_usdc")
         .eq("user_id", auth.user.id).eq("paper_mode", true);
       if (!ws?.length) return [];
       const hourAgo = new Date(Date.now() - 3600_000).toISOString();
@@ -123,7 +123,7 @@ export function PaperSimPanel() {
       for (const t of fillsRes.data ?? []) fillCount.set(t.wallet_id, (fillCount.get(t.wallet_id) ?? 0) + 1);
       for (const t of lastFillRes.data ?? []) if (!lastFill.has(t.wallet_id)) lastFill.set(t.wallet_id, t.executed_at as string);
       return ws.map((w) => ({
-        id: w.id, label: w.label, role: w.role,
+        id: w.id, label: w.label,
         balance: Number(w.balance_usdc ?? 0),
         orders1h: orderCount.get(w.id) ?? 0,
         fills1h: fillCount.get(w.id) ?? 0,
@@ -295,7 +295,7 @@ export function PaperSimPanel() {
                     </span>
                   </div>
                   <div className="mt-1 text-[11px] text-muted-foreground">
-                    {w.role} · ${w.balance.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                    ${w.balance.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                   </div>
                   <div className="mt-1 text-xs text-tabular">
                     {w.orders1h} orders · <span className={w.fills1h > 0 ? "text-success" : "text-muted-foreground"}>{w.fills1h} fills</span>

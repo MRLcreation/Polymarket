@@ -65,6 +65,30 @@ export function expectedFillMinutes(queueAhead: number, flowPerMin: number): num
   return Math.max(0, queueAhead) / flowPerMin;
 }
 
+/** Signed price drift of a token over the trailing window, from the REAL tape:
+ *  last print − first print inside the window. A market that has moved most of
+ *  a reward band in an hour is TRENDING — quoting into it is how DN bids get
+ *  filled one-sided (the falling leg fills, the other never does). Returns
+ *  null when the tape is too thin to judge (fewer than 2 prints in-window):
+ *  silence is not evidence of a trend, and callers must not treat it as one. */
+export function tapeDrift(
+  trades: TradePrint[],
+  tokenId: string,
+  windowMs: number,
+  nowMs = Date.now(),
+): number | null {
+  const cutoff = nowMs - windowMs;
+  let first: TradePrint | null = null;
+  let last: TradePrint | null = null;
+  for (const t of trades) {
+    if (t.asset !== tokenId || t.timestampMs < cutoff) continue;
+    if (!first || t.timestampMs < first.timestampMs) first = t;
+    if (!last || t.timestampMs >= last.timestampMs) last = t;
+  }
+  if (!first || !last || first === last) return null;
+  return last.price - first.price;
+}
+
 // ── L5/L6: expected value of ONE candidate quote ────────────────────────────
 
 export type QuoteEV = {
@@ -310,9 +334,13 @@ export function chooseQuoteDepth(opts: {
   yesTokenId: string;
   ttlMinutes: number;
   maxDepth?: number;
+  /** Floor on depth. 1 = NEVER quote at the touch: the touch is the most
+   *  fillable eligible price, and for a farmer a fill is the failure mode. */
+  minDepth?: number;
   nowMs?: number;
 }): DepthChoice {
   const maxDepth = Math.max(0, opts.maxDepth ?? 3);
+  const minDepth = Math.min(Math.max(0, opts.minDepth ?? 0), maxDepth);
   const now = opts.nowMs ?? Date.now();
   const mid =
     adjustedMidpoint(opts.bookYes.bids, opts.bookYes.asks, opts.minSize) ??
@@ -326,7 +354,7 @@ export function chooseQuoteDepth(opts: {
   const evaluated: DepthCandidate[] = [];
   let best: { cand: DepthCandidate; ev: QuoteEV } | null = null;
 
-  for (let d = 0; d <= maxDepth; d++) {
+  for (let d = minDepth; d <= maxDepth; d++) {
     const priceYes = +(opts.baseYes - d * opts.tickYes).toFixed(6);
     const priceNo = +(opts.baseNo - d * opts.tickNo).toFixed(6);
     if (priceYes <= opts.tickYes || priceNo <= opts.tickNo) break;
@@ -371,7 +399,7 @@ export function chooseQuoteDepth(opts: {
       spread: opts.bookYes.spread,
       sizeShares: opts.plannedShares,
     });
-    return { depth: 0, ev, estDailyUsd: 0, evaluated };
+    return { depth: minDepth, ev, estDailyUsd: 0, evaluated };
   }
 
   return {

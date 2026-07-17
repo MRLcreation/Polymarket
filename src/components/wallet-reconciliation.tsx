@@ -77,7 +77,6 @@ export function WalletReconciliation({ mode }: { mode: "paper" | "live" }) {
                 <WalletRow
                   key={w.id}
                   label={w.label}
-                  role={w.role}
                   starting={w.startingBalance}
                   cash={w.cash}
                   marketValue={w.marketValue}
@@ -139,7 +138,6 @@ export function WalletReconciliation({ mode }: { mode: "paper" | "live" }) {
 
 function WalletRow({
   label,
-  role,
   starting,
   cash,
   marketValue,
@@ -151,7 +149,6 @@ function WalletRow({
   isPaper,
 }: {
   label: string;
-  role?: string | null;
   starting: number;
   cash: number;
   marketValue: number;
@@ -167,7 +164,7 @@ function WalletRow({
 
   return (
     <div className={cn("px-3 py-2.5 hover:bg-background/40 transition-colors", COLS)}>
-      {/* Name + role */}
+      {/* Name */}
       <div className="flex items-center justify-between gap-2 sm:justify-start min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           <CustomWalletIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -175,11 +172,6 @@ function WalletRow({
             <div className="text-[12px] font-semibold text-foreground leading-tight truncate">
               {label}
             </div>
-            {role && (
-              <div className="text-[9px] uppercase tracking-wider text-muted-foreground font-display leading-tight truncate">
-                {role}
-              </div>
-            )}
           </div>
         </div>
         {/* Equity — mobile only (top right) */}
