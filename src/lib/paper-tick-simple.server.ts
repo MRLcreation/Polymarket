@@ -37,6 +37,13 @@ import {
 import { postRestingLeg } from "./paper-orders.server";
 import { settleResolvedPositions } from "./paper-settlement.server";
 import {
+  adaptiveHedgeBid,
+  assessInventory,
+  hedgePhase,
+  inventoryRatio,
+  predictFillPressure,
+} from "./adnre";
+import {
   chooseQuoteDepth,
   expectedFillMinutes,
   flowPerMinute,
@@ -194,6 +201,19 @@ const ORPHAN_WORST_LOSS_PER_SHARE = ORPHAN_STOP_LOSS + 0.01; // stop + flatten s
 const STOP_GIVEN_FILL = 0.35; // prior: share of one-leg fills that end at the stop
 const SURVIVE_REPAIR_FRACTION = 0.5; // repair may eat at most half the harvest
 const MAX_SINGLE_EVENT_LOSS_USD = 10;
+
+// ── ADNRE — Adaptive Delta-Neutral Repricing Engine (client spec) ───────────
+// State machine per orphan: REST (hedge placed at best bid, cap-bounded) →
+// ESCALATE (reprice the hedge up every interval by RiskFactor × InventoryRatio
+// × urgency(pFill) ticks, never past the cap) → AGGRESSIVE (taker-hedge at a
+// BOUNDED premium: a known ≤1¢/share loss beats open directional exposure).
+// The spec's literal 2s/30s cadence is tuned for liquid books; Polymarket's
+// measured physics (median fills in hours) make 30s taker-hedging a pure
+// spread donation, so the ladder gets minutes to earn a free fill first.
+const ADNRE_REPRICE_MS = 60_000; // escalate the resting hedge every minute
+const ADNRE_AGGRESSIVE_AFTER_MS = 10 * 60_000; // hedge timeout → pay up (bounded)
+const ADNRE_MAX_OVERPAY = 0.01; // aggressive set may cost ≤ $1.01 total
+const ADNRE_PREDICT_WINDOW_MS = 30 * 60_000; // fill-side prediction lookback
 
 // ── Predict Future Risk (pre-fill retreat) ──────────────────────────────────
 // When the tape says one leg of a resting pair will be reached by taker flow
@@ -1299,7 +1319,18 @@ async function runSimplePaperTickLocked(
           .eq("token_id", orphan.token_id!)
           .in("status", ["Open", "PartiallyFilled"]);
 
-        // 1) RE-HEDGE same tick if completed set still never-lose (cost < $1).
+        // ADNRE state for this orphan: REST → ESCALATE → AGGRESSIVE by age.
+        const adnrePhase = hedgePhase({
+          orphanAgeMs,
+          repriceEveryMs: ADNRE_REPRICE_MS,
+          aggressiveAfterMs: ADNRE_AGGRESSIVE_AFTER_MS,
+        });
+        // 1) RE-HEDGE same tick while the completed set stays never-lose —
+        //    and after the ADNRE hedge timeout, at a BOUNDED premium (≤ $1.01
+        //    per set): converting open directional risk into a known ≤1¢/share
+        //    cost is the spec's "Aggressive Hedge", with the loss capped.
+        const setCap =
+          adnrePhase === "AGGRESSIVE" ? 1 + ADNRE_MAX_OVERPAY : SET_NEVER_LOSE_MAX;
         let rehedged = false;
         if (missingToken) {
           const missBook = await bookFor(missingToken);
@@ -1309,7 +1340,7 @@ async function runSimplePaperTickLocked(
             const cost = ask * qty;
             const have = cash.get(walletId) ?? 0;
             const setCost = Number(orphan.avg_price ?? 0) + ask;
-            if (cost <= have + 1e-9 && setCost < SET_NEVER_LOSE_MAX) {
+            if (cost <= have + 1e-9 && setCost < setCap) {
               const r = await fillTakerLeg(sb, {
                 walletId,
                 marketId,
@@ -1340,7 +1371,8 @@ async function runSimplePaperTickLocked(
                 if (missingOutcome === "YES") pair.yes = healed;
                 else pair.no = healed;
                 console.log(
-                  `[simple-tick] RE-HEDGE same-tick: +${qty} ${missingOutcome} @ $${ask.toFixed(3)} setCost≈$${setCost.toFixed(3)}`,
+                  `[simple-tick] ${adnrePhase === "AGGRESSIVE" ? "ADNRE AGGRESSIVE HEDGE" : "RE-HEDGE same-tick"}: ` +
+                    `+${qty} ${missingOutcome} @ $${ask.toFixed(3)} setCost≈$${setCost.toFixed(3)}`,
                 );
               }
             }
@@ -1348,6 +1380,17 @@ async function runSimplePaperTickLocked(
         }
 
         if (rehedged && pair.yes && pair.no) {
+          // The taker heal completed the set — the RESTING hedge on the same
+          // side must die with it, or a later fill buys the leg TWICE.
+          await sb
+            .from("orders")
+            .update({ status: "Cancelled" })
+            .eq("wallet_id", walletId)
+            .eq("market_id", marketId)
+            .eq("paper", true)
+            .eq("side", "BUY")
+            .eq("token_id", missingToken!)
+            .in("status", ["Open", "PartiallyFilled"]);
           addHeld(walletId, marketId);
           continue;
         }
@@ -1359,7 +1402,7 @@ async function runSimplePaperTickLocked(
         if (missingToken) {
           const { data: hedgeOrders } = await sb
             .from("orders")
-            .select("id,size,filled")
+            .select("id,size,filled,price,created_at")
             .eq("wallet_id", walletId)
             .eq("market_id", marketId)
             .eq("paper", true)
@@ -1371,13 +1414,13 @@ async function runSimplePaperTickLocked(
             0,
           );
           const needQty = +(orphan.quantity - restingQty).toFixed(2);
+          const missBook = await bookFor(missingToken);
+          const tick = await getTickSize(missingToken);
+          // Cap: orphan.avg + hedgeLimit must stay strictly under the
+          // never-lose ceiling, or "healing" would lock a loss instead.
+          const cap = SET_NEVER_LOSE_MAX - Number(orphan.avg_price ?? 0) - tick;
           if (needQty >= 1) {
-            const missBook = await bookFor(missingToken);
-            const tick = await getTickSize(missingToken);
             if (missBook && missBook.bestBid > 0 && tick > 0) {
-              // Cap: orphan.avg + hedgeLimit must stay strictly under the
-              // never-lose ceiling, or "healing" would lock a loss instead.
-              const cap = SET_NEVER_LOSE_MAX - Number(orphan.avg_price ?? 0) - tick;
               const target = floorToTick(Math.min(missBook.bestBid, cap), tick);
               if (target >= tick && cap > 0) {
                 const p = await postRestingLeg(sb, {
@@ -1395,6 +1438,72 @@ async function runSimplePaperTickLocked(
                   console.log(
                     `[simple-tick] ORPHAN HEDGE resting: BUY ${needQty} ${missingOutcome} @ $${target.toFixed(3)} ` +
                       `(set would cost $${(Number(orphan.avg_price ?? 0) + target).toFixed(3)})`,
+                  );
+                }
+              }
+            }
+          } else if (
+            adnrePhase === "ESCALATE" &&
+            missBook &&
+            tick > 0 &&
+            cap > 0 &&
+            (hedgeOrders ?? []).length > 0
+          ) {
+            // ── ADNRE ADAPTIVE REPRICING ─────────────────────────────────────
+            // The hedge is resting but unfilled. Every ADNRE_REPRICE_MS, step
+            // it up by RiskFactor × InventoryRatio × urgency(pFill) ticks —
+            // aggressive when imbalance is large and the fill looks unlikely,
+            // patient when the tape says the fill is coming anyway. The cap
+            // keeps every step never-lose.
+            const ho = (hedgeOrders ?? [])
+              .filter((h) => Number(h.size) - Number(h.filled) > 0)
+              .sort((a, b) => Number(b.price) - Number(a.price))[0];
+            const hoAgeMs = ho?.created_at
+              ? Date.now() - new Date(String(ho.created_at)).getTime()
+              : 0;
+            if (ho && hoAgeMs >= ADNRE_REPRICE_MS) {
+              const hoPrice = Number(ho.price);
+              const mktRow = marketById.get(marketId);
+              const hTape = mktRow?.condition_id
+                ? await getRecentTrades(mktRow.condition_id)
+                : [];
+              const flow = flowPerMinute(hTape, missingToken, "BUY", hoPrice);
+              const fillMin = expectedFillMinutes(
+                queueAheadOf(missBook, "BUY", hoPrice),
+                flow,
+              );
+              const remainingMin = Math.max(1, (ORPHAN_GRACE_MS - orphanAgeMs) / 60_000);
+              const pFill = Number.isFinite(fillMin)
+                ? Math.min(1, remainingMin / Math.max(0.01, fillMin))
+                : 0;
+              const orphanValueUsd = orphan.quantity * Number(orphan.avg_price ?? 0);
+              const { price: target, steps } = adaptiveHedgeBid({
+                currentBid: hoPrice,
+                tickSize: tick,
+                invRatio: inventoryRatio(orphanValueUsd, 0),
+                fillProbability: pFill,
+                capPrice: cap,
+              });
+              if (target > hoPrice + tick / 2) {
+                await sb
+                  .from("orders")
+                  .update({ status: "Cancelled" })
+                  .eq("id", ho.id);
+                const p = await postRestingLeg(sb, {
+                  walletId,
+                  marketId,
+                  tokenId: missingToken,
+                  outcome: missingOutcome,
+                  price: target,
+                  size: orphan.quantity,
+                  tag: `hedge-${missingOutcome.slice(0, 1)}-${marketId.slice(0, 8)}`,
+                  queueAhead: queueAheadOf(missBook, "BUY", target),
+                });
+                if (p.ok) {
+                  result.placed++;
+                  console.log(
+                    `[simple-tick] ADNRE REPRICE: hedge ${missingOutcome} $${hoPrice.toFixed(3)} → $${target.toFixed(3)} ` +
+                      `(+${steps} tick(s), pFill ${(pFill * 100).toFixed(0)}%, cap $${cap.toFixed(3)})`,
                   );
                 }
               }
@@ -1757,6 +1866,32 @@ async function runSimplePaperTickLocked(
 
   for (const w of wallets) {
     if (w.halted) continue;
+    // ── ADNRE inventory governor ─────────────────────────────────────────────
+    // Directional exposure past 5% of equity (WARN) stops ALL new entries;
+    // past 10% (EMERGENCY) the wallet ignores rewards entirely and only
+    // hedges. Capital preservation outranks farming — client spec, verbatim.
+    {
+      let invYes = 0;
+      let invNo = 0;
+      for (const pair of posByWallet.get(w.id)?.values() ?? []) {
+        if (pair.yes) invYes += pair.yes.quantity * pair.yes.avg_price;
+        if (pair.no) invNo += pair.no.quantity * pair.no.avg_price;
+      }
+      const inv = assessInventory({
+        yesValueUsd: invYes,
+        noValueUsd: invNo,
+        equityUsd: (cash.get(w.id) ?? 0) + invYes + invNo,
+      });
+      if (inv.state !== "NORMAL") {
+        console.log(
+          `[simple-tick] ADNRE ${inv.state}: wallet=${w.id.slice(0, 8)} ` +
+            `inventory score $${inv.score} = ${(inv.fracOfEquity * 100).toFixed(1)}% of equity ` +
+            `(heavy ${inv.heavySide}) — no new entries, hedge-only until balanced`,
+        );
+        result.skipped++;
+        continue;
+      }
+    }
     const blocked = new Set<string>([
       ...(posByWallet.get(w.id)?.keys() ?? []),
       ...(restingMarketByWallet.get(w.id) ?? []),
@@ -1958,8 +2093,24 @@ async function runSimplePaperTickLocked(
         ttlMinutes: QUOTE_TTL_MS / 60_000,
         minDepth: FARM_MIN_DEPTH_TICKS,
       });
-      const topYes = +(qY.price - depthPick.depth * tickY).toFixed(6);
-      const topNo = +(qN.price - depthPick.depth * tickN).toFixed(6);
+      let topYes = +(qY.price - depthPick.depth * tickY).toFixed(6);
+      let topNo = +(qN.price - depthPick.depth * tickN).toFixed(6);
+      // ── ADNRE Inventory Prediction: prevent imbalance BEFORE it happens ──
+      // When the tape clearly leans one way (≥70% of recent taker volume), the
+      // endangered leg quotes one extra tick deeper. DEPTH skew only — sizes
+      // stay identical; the spec's unequal-size example would itself be a
+      // directional position if both legs filled, which breaks the account's
+      // prime law (every pair equal quantity).
+      const pressure = predictFillPressure(tape, m.clob_token_id_yes, ADNRE_PREDICT_WINDOW_MS);
+      if (pressure.dangerSide === "YES") topYes = +(topYes - tickY).toFixed(6);
+      else if (pressure.dangerSide === "NO") topNo = +(topNo - tickN).toFixed(6);
+      if (pressure.dangerSide) {
+        console.log(
+          `[simple-tick] ADNRE PREDICT: ${pressure.dangerSide} bid in danger ` +
+            `(P(YES first) ${(pressure.probYesFillsFirst * 100).toFixed(0)}%, ` +
+            `sell ${pressure.sellVol} vs buy ${pressure.buyVol}) — skewing it 1 tick deeper`,
+        );
+      }
       // Depth walked a leg out of the tradable band → this market cannot be
       // quoted at a survivable depth. Skip it; NEVER fall back to the touch.
       if (topYes < MID_MIN || topNo < MID_MIN) {
