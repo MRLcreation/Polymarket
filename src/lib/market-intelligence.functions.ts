@@ -60,6 +60,8 @@ export type ActiveLiquidityRow = {
   walletLabel: string;
   yesResting: number;
   noResting: number;
+  /** Real dollars locked in this market's order book (Σ remaining × price). */
+  restingUsd: number;
   /** |YES − NO| resting shares. 0 = perfectly delta-neutral quotes. */
   imbalance: number;
   balanced: boolean;
@@ -79,6 +81,8 @@ export type ActiveLiquidityRow = {
 export type ActiveLiquiditySummary = {
   rows: ActiveLiquidityRow[];
   marketsProviding: number;
+  /** Total real dollars currently resting in order books across all markets. */
+  totalRestingUsd: number;
   totalEstDailyUsd: number;
   totalAccruedTodayUsd: number;
   allBalanced: boolean;
@@ -106,6 +110,7 @@ export const getActiveLiquidity = createServerFn({ method: "GET" })
     const empty: ActiveLiquiditySummary = {
       rows: [],
       marketsProviding: 0,
+      totalRestingUsd: 0,
       totalEstDailyUsd: 0,
       totalAccruedTodayUsd: 0,
       allBalanced: true,
@@ -178,6 +183,9 @@ export const getActiveLiquidity = createServerFn({ method: "GET" })
 
       const yesResting = +g.bidsYes.reduce((a, l) => a + l.size, 0).toFixed(2);
       const noResting = +g.bidsNo.reduce((a, l) => a + l.size, 0).toFixed(2);
+      const restingUsd = +[...g.bidsYes, ...g.bidsNo]
+        .reduce((a, l) => a + l.size * l.price, 0)
+        .toFixed(2);
       const imbalance = +Math.abs(yesResting - noResting).toFixed(2);
       const pool = Number(m.rewards_daily_rate ?? 0) || 0;
 
@@ -208,6 +216,7 @@ export const getActiveLiquidity = createServerFn({ method: "GET" })
         walletLabel: labelOf.get(g.walletId) ?? "—",
         yesResting,
         noResting,
+        restingUsd,
         imbalance,
         balanced: imbalance < 1e-6,
         poolUsdPerDay: pool,
@@ -224,6 +233,7 @@ export const getActiveLiquidity = createServerFn({ method: "GET" })
     return {
       rows,
       marketsProviding: new Set(rows.map((r) => r.marketId)).size,
+      totalRestingUsd: +rows.reduce((a, r) => a + r.restingUsd, 0).toFixed(2),
       totalEstDailyUsd: +rows.reduce((a, r) => a + r.estDailyUsd, 0).toFixed(4),
       totalAccruedTodayUsd: +rows.reduce((a, r) => a + r.accruedTodayUsd, 0).toFixed(6),
       allBalanced: rows.every((r) => r.balanced),

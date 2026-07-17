@@ -284,9 +284,36 @@ export function PositionsByMarket({
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-num tabular-nums">
-          
- 
-
+              <span className="text-muted-foreground">
+                <strong className="text-foreground">
+                  ${(liq.data?.totalRestingUsd ?? 0).toFixed(2)}
+                </strong>{" "}
+                in order books
+              </span>
+              <span className="text-muted-foreground">
+                est{" "}
+                <strong className="text-foreground">
+                  ${(liq.data?.totalEstDailyUsd ?? 0).toFixed(2)}/day
+                </strong>
+              </span>
+              <span className="text-muted-foreground">
+                earned today{" "}
+                <strong className="text-foreground">
+                  ${(liq.data?.totalAccruedTodayUsd ?? 0).toFixed(2)}
+                </strong>
+              </span>
+              {liqRows.length > 0 && (
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase ring-1",
+                    liq.data?.allBalanced
+                      ? "bg-success/15 text-success ring-success/30"
+                      : "bg-destructive/15 text-destructive ring-destructive/30",
+                  )}
+                >
+                  {liq.data?.allBalanced ? "All Δ-neutral ✓" : "Imbalance"}
+                </span>
+              )}
             </div>
           </div>
         </div>

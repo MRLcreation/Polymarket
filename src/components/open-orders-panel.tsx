@@ -58,17 +58,38 @@ export function OpenOrdersPanel({
         return { orders: [] as OpenOrderRow[], labels: new Map<string, string>() };
       const labels = new Map((wallets ?? []).map((w) => [w.id, w.label]));
 
-      const { data: orders } = await supabase
-        .from("orders")
-        .select(
-          "id,wallet_id,market_id,side,outcome,price,size,filled,status,client_order_id,created_at,markets(name)",
-        )
-        .in("wallet_id", ids)
-        .eq("paper", isPaper)
-        .in("status", ["Open", "PartiallyFilled"])
-        .order("created_at", { ascending: false })
-        .limit(200);
-      return { orders: (orders ?? []) as unknown as OpenOrderRow[], labels };
+      const [{ data: orders }, { data: positions }] = await Promise.all([
+        supabase
+          .from("orders")
+          .select(
+            "id,wallet_id,market_id,side,outcome,price,size,filled,status,client_order_id,created_at,markets(name)",
+          )
+          .in("wallet_id", ids)
+          .eq("paper", isPaper)
+          .in("status", ["Open", "PartiallyFilled"])
+          .order("created_at", { ascending: false })
+          .limit(200),
+        // Dollars ALREADY FILLED: open inventory at cost, straight from positions.
+        supabase
+          .from("positions")
+          .select("outcome,quantity,avg_price")
+          .in("wallet_id", ids)
+          .eq("status", "open")
+          .gt("quantity", 0),
+      ]);
+      let filledYesUsd = 0;
+      let filledNoUsd = 0;
+      for (const p of positions ?? []) {
+        const cost = Number(p.quantity) * Number(p.avg_price);
+        if ((p.outcome ?? "").toUpperCase() === "NO") filledNoUsd += cost;
+        else filledYesUsd += cost;
+      }
+      return {
+        orders: (orders ?? []) as unknown as OpenOrderRow[],
+        labels,
+        filledYesUsd,
+        filledNoUsd,
+      };
     },
   });
 
@@ -169,12 +190,18 @@ export function OpenOrdersPanel({
           )}
         </header>
 
-        {/* KPIs: the three things the operator asked to SEE */}
+        {/* KPIs — the operator's dollar questions, answered in dollars:
+            how much is IN the books, how much has FILLED, hedges, volume. */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2 shrink-0">
           <Kpi
-            label="Open limit orders"
-            value={String(orders.length)}
-            sub={`${fmtUsd(totals.notional)} resting`}
+            label="$ in order books"
+            value={fmtUsd(totals.notional)}
+            sub={`${orders.length} open limit order${orders.length === 1 ? "" : "s"} · ${fmtQty(totals.yesShares)} YES / ${fmtQty(totals.noShares)} NO sh`}
+          />
+          <Kpi
+            label="$ filled (inventory)"
+            value={fmtUsd((q.data?.filledYesUsd ?? 0) + (q.data?.filledNoUsd ?? 0))}
+            sub={`YES ${fmtUsd(q.data?.filledYesUsd ?? 0)} · NO ${fmtUsd(q.data?.filledNoUsd ?? 0)}`}
           />
           <Kpi
             label="Hedge orders"
@@ -186,11 +213,6 @@ export function OpenOrdersPanel({
             label="Volume 24h"
             value={fmtUsd(vol.data?.usd24h ?? 0)}
             sub={`${vol.data?.fills24h ?? 0} fill${(vol.data?.fills24h ?? 0) === 1 ? "" : "s"}`}
-          />
-          <Kpi
-            label="Resting YES / NO"
-            value={`${fmtQty(totals.yesShares)} / ${fmtQty(totals.noShares)}`}
-            sub="shares on the book"
           />
         </div>
 
