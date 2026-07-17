@@ -261,7 +261,7 @@ export function PositionsByMarket({
                 By market
               </h2>
               <p className="text-[10px] text-muted-foreground leading-none mt-0.5">
-                {isPaper ? "Paper" : "Live"} · open positions by market
+                {isPaper ? "Paper" : "Live"} · positions & resting liquidity by market
               </p>
             </div>
           </div>
