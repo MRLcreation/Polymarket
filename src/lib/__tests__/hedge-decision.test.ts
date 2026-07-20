@@ -5,7 +5,13 @@
 // T1 is the regression that matters: it reproduces the reported bug (hedge
 // placed but never fills) and asserts the new ceiling reaches the market.
 import { strict as assert } from "node:assert";
-import { decideHedge, vwapToFill, DEFAULT_HEDGE_CONFIG } from "../hedge-decision";
+import {
+  decideHedge,
+  decideSetExit,
+  vwapToFill,
+  DEFAULT_HEDGE_CONFIG,
+  SET_REDEEM_VALUE,
+} from "../hedge-decision";
 import type { HedgeDecisionInput } from "../hedge-decision";
 import type { LiveBook, LiveBookRow, TradePrint } from "../market-data.server";
 
@@ -382,6 +388,93 @@ test("T14 purity: identical frozen input ⇒ identical output", () => {
   const a = decideHedge(input);
   const b = decideHedge(input);
   assert.deepStrictEqual(a, b);
+});
+
+// ── Complete-set exit: the $4.20 regression ─────────────────────────────────
+
+// The rule that caused the loss: flatten whenever buyPerSet >= 0.999.
+const OLD_SET_NEVER_LOSE_MAX = 0.999;
+const oldWouldFlatten = (buyPerSet: number) => !(buyPerSet < OLD_SET_NEVER_LOSE_MAX);
+
+test("S1 REGRESSION: a set costing exactly $1.000 is NOT sold into the bid", () => {
+  // Live case: BUY NO 200 @ 0.830 + BUY YES 200 @ 0.170 = $1.000/set.
+  // Book was YES bid 0.160 / NO bid 0.820 -> sellPerSet 0.980.
+  const buyPerSet = 0.83 + 0.17;
+  const sellPerSet = 0.16 + 0.82;
+
+  assert.equal(oldWouldFlatten(buyPerSet), true, "old rule must flatten (that was the bug)");
+
+  const d = decideSetExit({ buyPerSet, sellPerSet });
+  assert.equal(d.action, "MERGE", `expected MERGE, got ${d.action}`);
+  assert.notEqual(d.action, "SELL");
+
+  // Merging pays $1.00/set; dumping paid 0.980 minus 20bps. On 200 sets that is
+  // the -$4.20 that was actually realized.
+  const dumped = (sellPerSet * (1 - 2 * 0.001) - buyPerSet) * 200;
+  const merged = (SET_REDEEM_VALUE - buyPerSet) * 200;
+  assert.ok(dumped < -4, `bid-dump should lose >$4, computed ${dumped.toFixed(2)}`);
+  assert.equal(merged, 0, "merging a $1.000 set is exactly break-even");
+});
+
+test("S2 sets in [0.999, 1.000] were all being dumped — now merged", () => {
+  for (const buyPerSet of [0.999, 0.9995, 1.0]) {
+    assert.equal(oldWouldFlatten(buyPerSet), true, `old rule flattened ${buyPerSet}`);
+    const d = decideSetExit({ buyPerSet, sellPerSet: 0.98 });
+    assert.equal(d.action, "MERGE", `${buyPerSet} should merge, got ${d.action}`);
+  }
+});
+
+test("S3 a set bought ABOVE $1.00 still merges — never dumped", () => {
+  // The loss was locked in at purchase. Merge recovers the full $1.00, which
+  // beats selling into a 0.96 book.
+  const d = decideSetExit({ buyPerSet: 1.02, sellPerSet: 0.96 });
+  assert.equal(d.action, "MERGE");
+  const mergeLoss = (SET_REDEEM_VALUE - 1.02) * 100;
+  const sellLoss = (0.96 * (1 - 0.002) - 1.02) * 100;
+  assert.ok(mergeLoss > sellLoss, `merge ${mergeLoss} must beat sell ${sellLoss}`);
+});
+
+test("S4 take-profit no longer fires on a flat round trip", () => {
+  // Old rule sold when sellPerSet >= buyPerSet — a fee-negative round trip that
+  // also forfeited the (1.00 - buyPerSet) resolution payout.
+  const buyPerSet = 0.98;
+  const d = decideSetExit({ buyPerSet, sellPerSet: 0.98 });
+  assert.notEqual(d.action, "SELL", "flat round trip must not sell");
+  assert.equal(d.action, "MERGE");
+  // Holding/merging is worth +$0.02/set; selling flat nets a small loss.
+  assert.ok(SET_REDEEM_VALUE - buyPerSet > 0);
+  assert.ok(d.netSell < SET_REDEEM_VALUE);
+});
+
+test("S5 SELL only when the book genuinely beats the contract", () => {
+  // Combined bids above $1.00 net of both fees = real arbitrage.
+  const d = decideSetExit({ buyPerSet: 0.98, sellPerSet: 1.01 });
+  assert.equal(d.action, "SELL", `expected SELL, got ${d.action} (net ${d.netSell})`);
+  assert.ok(d.netSell > SET_REDEEM_VALUE);
+
+  // Just below the fee-adjusted threshold must NOT sell.
+  const d2 = decideSetExit({ buyPerSet: 0.98, sellPerSet: 1.001 });
+  assert.equal(d2.action, "MERGE", "1.001 gross is under $1.00 net of 20bps");
+});
+
+test("S6 young pairs hold to farm rewards; value is fixed regardless", () => {
+  const d = decideSetExit({ buyPerSet: 0.97, sellPerSet: 0.98, holdYet: true });
+  assert.equal(d.action, "HOLD");
+  // But a genuine arb still wins over holding.
+  const d2 = decideSetExit({ buyPerSet: 0.97, sellPerSet: 1.05, holdYet: true });
+  assert.equal(d2.action, "SELL");
+});
+
+test("S7 buyPerSet never changes which exit is best (it is sunk)", () => {
+  const sellPerSet = 0.98;
+  const actions = [0.5, 0.9, 0.98, 1.0, 1.5].map(
+    (buyPerSet) => decideSetExit({ buyPerSet, sellPerSet }).action,
+  );
+  assert.deepStrictEqual(
+    actions,
+    ["MERGE", "MERGE", "MERGE", "MERGE", "MERGE"],
+    "cost is sunk — it must not affect the exit choice",
+  );
 });
 
 let failed = 0;

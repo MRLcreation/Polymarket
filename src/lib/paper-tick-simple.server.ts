@@ -62,6 +62,7 @@ import { apportionOrderReward, evaluateOrder } from "@/engine/master-decision";
 import {
   DEFAULT_HEDGE_CONFIG,
   decideHedge,
+  decideSetExit,
   type HedgeDecision,
 } from "./hedge-decision";
 
@@ -85,6 +86,8 @@ export type SimpleTickResult = {
   held: number;
   rehedges: number;
   emergencyFlattens: number;
+  /** Complete sets burned back into $1.00/set via the CTF merge path. */
+  merges: number;
   riskHalts: number;
   /** Open markets with equal qty YES+NO and set cost < $1 (true never-lose). */
   hedgedNeverLoseMarkets: number;
@@ -127,7 +130,13 @@ const MIN_QTY_PER_LEG = 5; // Polymarket min order size
 // so resolution always pays $1/set. This is the only path that "literally can't
 // lose" from direction. Anything else is risk, not marketing.
 const PAIR_MAKER_MAX = 0.999;
-const SET_NEVER_LOSE_MAX = 0.999; // buyPerSet must be < this
+const SET_NEVER_LOSE_MAX = 0.999; // buyPerSet must be < this at ENTRY
+// What a complete set is actually WORTH. 1 YES + 1 NO burns back into exactly
+// $1.00 of collateral via the CTF contract (mergePositions), and redeems for
+// exactly $1.00 at resolution. This is a contract guarantee, not a market price:
+// it cannot slip and is available at any time. Every exit decision on a complete
+// set is measured against this number — never against the book.
+const SET_REDEEM_VALUE = 1.0;
 // Default rewards-style max spread fed to buildDnQuotes when a market has no
 // stored rewardsMaxSpread. Wide enough to never zero-out live books.
 const MAKER_MAX_SPREAD = 0.06;
@@ -136,6 +145,17 @@ const MAKER_MAX_SPREAD = 0.06;
 const MIN_HOLD_MS = 30 * 60_000;
 // Maker pair-quotes to post per wallet per tick.
 const MAX_QUOTES_PER_TICK = 3;
+// How many reward markets the tick even LOOKS AT, ranked by daily pool.
+//
+// This was 25 while 230 markets were available, so the engine could never see
+// markets 26+ no matter how much idle capital it had — measured live at 28
+// distinct markets quoted against 230 available, with only ~8% of cash deployed.
+//
+// Raising it is close to free: the loop skips `blocked` markets BEFORE any book
+// fetch and breaks at MAX_QUOTES_PER_TICK, so a wallet still does at most 3
+// pairs' worth of I/O per tick. A wider list only gives it somewhere to go once
+// the markets it already holds are excluded.
+const MARKET_CANDIDATES_PER_TICK = 120;
 // Market Discovery gate (quote-strategy.ts): markets scoring below this are not
 // traded at all. Vetoed markets (empty reward band, under the $1/day floor) are
 // refused regardless of score.
@@ -283,6 +303,7 @@ function zeroTickResult(): SimpleTickResult {
     held: 0,
     rehedges: 0,
     emergencyFlattens: 0,
+    merges: 0,
     riskHalts: 0,
     hedgedNeverLoseMarkets: 0,
     directionalMarkets: 0,
@@ -462,6 +483,9 @@ async function fillTakerLeg(
     size: number;
     strategy: "delta_neutral" | "directional";
     tag: string;
+    /** Explicit fee override. A CTF merge is a contract operation, not a trade:
+     *  it crosses no spread and pays no taker fee, so it passes 0 here. */
+    feeUsdc?: number;
   },
 ): Promise<{ ok: boolean; error?: string }> {
   const { walletId, marketId, tokenId, outcome, side, price, size, strategy, tag } = args;
@@ -486,9 +510,12 @@ async function fillTakerLeg(
   if (oErr || !order) return { ok: false, error: oErr?.message ?? "order insert failed" };
 
   // Taker legs (re-hedge / flatten / exit) pay a small fee so paper is not free.
-  const fee = side === "SELL" || tag.startsWith("rehedge") || tag.startsWith("balance")
-    ? +(Math.max(size, 0) * price * 0.001).toFixed(6) // 10 bps notional
-    : 0;
+  const fee =
+    args.feeUsdc != null
+      ? Math.max(0, args.feeUsdc)
+      : side === "SELL" || tag.startsWith("rehedge") || tag.startsWith("balance")
+        ? +(Math.max(size, 0) * price * 0.001).toFixed(6) // 10 bps notional
+        : 0;
   const { error: rErr } = await sb.rpc("fill_trade_and_settle", {
     _order_id: order.id,
     _external_trade_id: `simple-${order.id}`,
@@ -514,6 +541,76 @@ async function fillTakerLeg(
       price,
       strategy,
     });
+  }
+  return { ok: true };
+}
+
+/**
+ * MERGE a complete set — the guaranteed, slippage-free exit.
+ *
+ * On Polymarket, N YES + N NO burn back into exactly $N of collateral via the
+ * CTF contract (see mergePositions in ctf.server.ts). $1.00/set is a CONTRACT
+ * GUARANTEE, not a market price: it crosses no spread, pays no taker fee, and
+ * cannot slip. It is available at any time, independent of the book.
+ *
+ * This is why market-selling a complete set is always wrong. Observed live: a
+ * set that cost exactly $1.000 was flattened into the bid for $0.980, realizing
+ * −$4.20 on a position that was, by construction, break-even.
+ *
+ * Ledger convention (kept identical to the original merge implementation in
+ * paper-trading.functions.ts): the merge is recorded as TWO SELLs at $0.50 with
+ * ZERO fee. Proceeds sum to 0.5n + 0.5n = $1.00×n, and P&L sums to
+ * (0.5 − yAvg)n + (0.5 − nAvg)n = (1 − buyPerSet)×n — so cash, PnL and the
+ * ledger-audit identities all stay exact without any special-casing.
+ */
+async function mergeCompleteSet(
+  sb: SupabaseClient<Database>,
+  args: {
+    walletId: string;
+    marketId: string;
+    yesTokenId: string;
+    noTokenId: string;
+    /** Number of complete sets to merge. */
+    sets: number;
+  },
+): Promise<{ ok: boolean; error?: string; halfMerged?: boolean }> {
+  const { walletId, marketId, yesTokenId, noTokenId, sets } = args;
+  if (!(sets > 0)) return { ok: false, error: "no sets" };
+
+  const legY = await fillTakerLeg(sb, {
+    walletId,
+    marketId,
+    tokenId: yesTokenId,
+    outcome: "YES",
+    side: "SELL",
+    price: 0.5,
+    size: sets,
+    strategy: "delta_neutral",
+    tag: `merge-y-${marketId.slice(0, 8)}`,
+    feeUsdc: 0,
+  });
+  if (!legY.ok) return { ok: false, error: `merge YES leg: ${legY.error}` };
+
+  const legN = await fillTakerLeg(sb, {
+    walletId,
+    marketId,
+    tokenId: noTokenId,
+    outcome: "NO",
+    side: "SELL",
+    price: 0.5,
+    size: sets,
+    strategy: "delta_neutral",
+    tag: `merge-n-${marketId.slice(0, 8)}`,
+    feeUsdc: 0,
+  });
+  if (!legN.ok) {
+    // YES already consumed. The wallet now holds a NO-only orphan, which the
+    // orphan handler will hedge on the next tick — recoverable, but say so.
+    console.error(
+      `[simple-tick] MERGE HALF-COMPLETED market=${marketId.slice(0, 8)} — YES leg settled, ` +
+        `NO leg failed (${legN.error}). Wallet holds a NO orphan; orphan handler will repair.`,
+    );
+    return { ok: false, error: legN.error, halfMerged: true };
   }
   return { ok: true };
 }
@@ -602,6 +699,7 @@ async function runSimplePaperTickLocked(
     held: 0,
     rehedges: 0,
     emergencyFlattens: 0,
+    merges: 0,
     riskHalts: 0,
     hedgedNeverLoseMarkets: 0,
     directionalMarkets: 0,
@@ -832,7 +930,7 @@ async function runSimplePaperTickLocked(
     .gt("rewards_daily_rate", 0)
     .order("rewards_daily_rate", { ascending: false, nullsFirst: false })
     .order("volume_24h", { ascending: false, nullsFirst: false })
-    .limit(25);
+    .limit(MARKET_CANDIDATES_PER_TICK);
 
   // Soften freshness / volume floor if pool empty (still rewards-only mid-band).
   if (!markets || markets.length === 0) {
@@ -840,7 +938,7 @@ async function runSimplePaperTickLocked(
       .eq("rewards_enabled", true)
       .gt("rewards_daily_rate", 0)
       .order("rewards_daily_rate", { ascending: false, nullsFirst: false })
-      .limit(25));
+      .limit(MARKET_CANDIDATES_PER_TICK));
     if (markets && markets.length > 0) {
       console.warn(
         `[simple-tick] using ${markets.length} reward markets without fresh last_synced_at / vol floor`,
@@ -1495,7 +1593,14 @@ async function runSimplePaperTickLocked(
             const cost = ask * qty;
             const have = cash.get(walletId) ?? 0;
             const setCost = Number(orphan.avg_price ?? 0) + ask;
-            if (cost <= have + 1e-9 && setCost < setCap) {
+            // `<=` with tolerance, NOT `<`. The parity ceiling IS avg + ask in the
+            // common case (maxHedgePrice = 1 − orphanBid, and the missing leg's
+            // ask sits exactly there), so a strict `<` rejects the hedge on an
+            // exact tie — precisely when decideHedge has concluded that crossing
+            // is correct. Observed live: orphan NO 200 @ $0.830, YES ask $0.180,
+            // setCost 1.010 vs setCap 1.010 → taker blocked, silently downgraded
+            // to a resting BUY at the ask that then sat unfilled.
+            if (cost <= have + 1e-9 && setCost <= setCap + 1e-9) {
               const r = await fillTakerLeg(sb, {
                 walletId,
                 marketId,
@@ -1845,81 +1950,101 @@ async function runSimplePaperTickLocked(
       const n = Math.min(qtyYes, qtyNo);
       const buyPerSet = Number(pair.yes.avg_price ?? 0) + Number(pair.no.avg_price ?? 0);
 
-      // Broken "set" with cost ≥ $1 is NOT never-lose at resolution — exit ASAP.
+      // Books are OPTIONAL here. A complete set is worth $1.00 from the contract
+      // whether or not anyone is quoting it, and the merge needs no book at all.
+      // The old code bailed on a missing book before it could exit — which stranded
+      // 2 x 505 sets bought at $0.990 (a locked +$10.10) in a resolved esports
+      // market whose CLOB book 404s. A dead book is precisely when merging is the
+      // ONLY available exit, so treating it as a reason to do nothing is backwards.
       const [bookY, bookN] = await Promise.all([
         bookFor(pair.yes.token_id!),
         bookFor(pair.no.token_id!),
       ]);
-      if (!bookY || !bookN) {
-        addHeld(walletId, marketId);
-        continue;
-      }
-      const bidY = bookY.bestBid;
-      const bidN = bookN.bestBid;
-      const sellPerSet = bidY + bidN;
+      const bidY = bookY?.bestBid ?? 0;
+      const bidN = bookN?.bestBid ?? 0;
+      // No book ⇒ no sellable price ⇒ sellPerSet 0, so decideSetExit picks MERGE.
+      const sellPerSet = bookY && bookN ? bidY + bidN : 0;
 
-      if (!(buyPerSet < SET_NEVER_LOSE_MAX)) {
-        // Admit the math: this pair can lose at settlement. Flatten both at bid.
-        if (n > 0 && bidY > 0 && bidN > 0) {
-          const r1 = await fillTakerLeg(sb, {
-            walletId,
-            marketId,
-            tokenId: pair.yes.token_id!,
-            outcome: "YES",
-            side: "SELL",
-            price: bidY,
-            size: n,
-            strategy: "delta_neutral",
-            tag: `exit-brokenY-${marketId.slice(0, 8)}`,
-          });
-          const r2 = r1.ok
-            ? await fillTakerLeg(sb, {
-                walletId,
-                marketId,
-                tokenId: pair.no.token_id!,
-                outcome: "NO",
-                side: "SELL",
-                price: bidN,
-                size: n,
-                strategy: "delta_neutral",
-                tag: `exit-brokenN-${marketId.slice(0, 8)}`,
-              })
-            : { ok: false as const };
-          if (r1.ok && r2.ok) {
-            cash.set(walletId, (cash.get(walletId) ?? 0) + sellPerSet * n);
-            result.placed += 2;
-            result.fills += 2;
-            result.exits++;
-            result.emergencyFlattens++;
-            console.log(
-              `[simple-tick] BROKEN SET FLATTEN (cost $${buyPerSet.toFixed(3)} ≥ $1): not never-lose`,
-            );
-          } else {
-            result.skipped++;
-            addHeld(walletId, marketId);
-          }
+      // ── COMPLETE SET: never market-sell. Merge, hold, or limit-sell. ────────
+      //
+      // A complete set (equal YES+NO qty) redeems for EXACTLY $1.00 whichever way
+      // the market resolves, and can be merged for exactly $1.00 at any time. So
+      // there are only three defensible actions, and dumping into the bid is not
+      // one of them:
+      //
+      //   MERGE       $1.00/set, guaranteed, no spread, frees capital now.
+      //   HOLD        identical P&L at resolution, but capital stays locked.
+      //   LIMIT-SELL  only when the book pays MORE than $1.00 net of fees.
+      //
+      // The previous rule flattened both legs at the bid whenever
+      // buyPerSet >= SET_NEVER_LOSE_MAX (0.999), on the stated grounds that the
+      // pair "can lose at settlement". That is false for an equal-qty set. It
+      // dumped every set priced in [0.999, 1.000] — break-even or better to hold
+      // — and cost a measured -$4.20 on a set that cost exactly $1.000.
+      //
+      // Note this branch also covers buyPerSet > 1.00: that loss was locked in at
+      // PURCHASE, and merging recovers the full $1.00, which strictly beats
+      // selling into the bid for less.
+      const entryYesMs = pair.yes.entry_time ? new Date(pair.yes.entry_time).getTime() : Date.now();
+      const entryNoMs = pair.no.entry_time ? new Date(pair.no.entry_time).getTime() : Date.now();
+      const pairAgeMs = Date.now() - Math.min(entryYesMs, entryNoMs);
+
+      // Does the BOOK beat the contract? Only then is selling rational.
+      const setExit = decideSetExit({
+        buyPerSet,
+        sellPerSet,
+        holdYet: pairAgeMs < MIN_HOLD_MS,
+      });
+
+      if (n > 0 && setExit.action !== "SELL") {
+        if (setExit.action === "HOLD") {
+          addHeld(walletId, marketId);
+          continue;
+        }
+        const mg = await mergeCompleteSet(sb, {
+          walletId,
+          marketId,
+          yesTokenId: pair.yes.token_id!,
+          noTokenId: pair.no.token_id!,
+          sets: n,
+        });
+        if (mg.ok) {
+          cash.set(walletId, (cash.get(walletId) ?? 0) + SET_REDEEM_VALUE * n);
+          result.placed += 2;
+          result.fills += 2;
+          result.exits++;
+          result.merges++;
+          const setPnl = (SET_REDEEM_VALUE - buyPerSet) * n;
+          if (pair.yes.quantity <= n + 1e-9) delete pair.yes;
+          if (pair.no.quantity <= n + 1e-9) delete pair.no;
+          console.log(
+            `[simple-tick] MERGE ${n} set(s) @ $${SET_REDEEM_VALUE.toFixed(2)} — cost $${buyPerSet.toFixed(3)}/set, ` +
+              `pnl ${setPnl >= 0 ? "+" : ""}$${setPnl.toFixed(4)} (bid-dump would have paid $${sellPerSet.toFixed(3)}/set)`,
+          );
         } else {
+          result.skipped++;
           addHeld(walletId, marketId);
         }
         continue;
       }
 
-      // TRUE never-lose complete set (cost < $1, equal qty): farm rewards, TP only ≥ cost.
-      const entryYesMs = pair.yes.entry_time ? new Date(pair.yes.entry_time).getTime() : Date.now();
-      const entryNoMs = pair.no.entry_time ? new Date(pair.no.entry_time).getTime() : Date.now();
-      const pairAgeMs = Date.now() - Math.min(entryYesMs, entryNoMs);
-      if (pairAgeMs < MIN_HOLD_MS) {
-        addHeld(walletId, marketId);
-        continue;
-      }
-
-      if (sellPerSet + 1e-9 < buyPerSet) {
-        // Hold is OK: resolution still pays $1 ≥ cost. This is the real never-lose.
-        addHeld(walletId, marketId);
-        continue;
-      }
-
-      if (n > 0) {
+      // ── Book beats the contract: the ONLY case where selling a set is right ──
+      // Reaching here means sellPerSet, net of both taker fees, exceeds the
+      // $1.00 a merge would pay. That is a genuine arbitrage and it is strictly
+      // profitable, so take it immediately rather than waiting out MIN_HOLD_MS —
+      // a book paying above redemption value does not stay that way for long.
+      //
+      // The old rule fired on `sellPerSet >= buyPerSet`, which sold sets for a
+      // FEE-NEGATIVE round trip and forfeited the (1.00 − buyPerSet) that
+      // resolution would have paid. A set bought at $0.98 was sold for a net
+      // loss while holding it was worth +$0.02/set.
+      // Unreachable without live books (no book ⇒ sellPerSet 0 ⇒ MERGE), but the
+      // guard keeps the two bids honest rather than defaulting to 0.
+      if (n > 0 && bookY && bookN && bidY > 0 && bidN > 0) {
+        console.log(
+          `[simple-tick] SET ARB EXIT: book $${sellPerSet.toFixed(3)}/set net of fees beats ` +
+            `merge $${SET_REDEEM_VALUE.toFixed(2)} (cost $${buyPerSet.toFixed(3)})`,
+        );
         const r1 = await fillTakerLeg(sb, {
           walletId,
           marketId,

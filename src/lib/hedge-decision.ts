@@ -48,6 +48,67 @@ import type { LiveBook, LiveBookRow, TradePrint } from "./market-data.server";
 
 export type HedgeAction = "WAIT" | "HEDGE_TAKER" | "HEDGE_RESTING" | "REDUCE" | "FLATTEN";
 
+// ── Complete-set economics ──────────────────────────────────────────────────
+
+/** What 1 YES + 1 NO is worth. A contract guarantee, not a market price: the CTF
+ *  merge pays exactly this at any time, and resolution pays exactly this too. */
+export const SET_REDEEM_VALUE = 1.0;
+
+export type SetExit = "MERGE" | "SELL" | "HOLD";
+
+/**
+ * Decide what to do with a COMPLETE set (equal YES and NO quantity).
+ *
+ * The set is worth exactly $1.00 whichever way the market resolves, and can be
+ * merged for exactly $1.00 at any moment. So the book is only relevant when it
+ * pays MORE than that — otherwise selling is strictly worse than merging.
+ *
+ * This exists because the engine used to flatten any set costing >= $0.999 into
+ * the bid "because it can lose at settlement". An equal-quantity set cannot lose
+ * at settlement. That rule dumped break-even sets for a measured -$4.20 on a set
+ * that cost exactly $1.000.
+ *
+ *   buyPerSet  — what we paid per set (yesAvg + noAvg). SUNK; it never affects
+ *                which exit is best, only how much profit or loss is already
+ *                locked in. A set bought above $1.00 still merges for $1.00.
+ *   sellPerSet — what the book would pay per set right now (yesBid + noBid).
+ */
+export function decideSetExit(opts: {
+  buyPerSet: number;
+  sellPerSet: number;
+  /** Per-leg taker fee rate; both legs are charged when selling. */
+  feeRate?: number;
+  /** Farm rewards while the set is young — it is not going anywhere. */
+  holdYet?: boolean;
+}): { action: SetExit; reason: string; netSell: number } {
+  const feeRate = opts.feeRate ?? 0.001;
+  const netSell = opts.sellPerSet * (1 - 2 * feeRate);
+
+  if (netSell > SET_REDEEM_VALUE + 1e-9) {
+    return {
+      action: "SELL",
+      netSell,
+      reason:
+        `book pays $${netSell.toFixed(4)}/set net of fees, above the ` +
+        `$${SET_REDEEM_VALUE.toFixed(2)} merge value — genuine arbitrage`,
+    };
+  }
+  if (opts.holdYet) {
+    return {
+      action: "HOLD",
+      netSell,
+      reason: "young pair — farm rewards; set value is fixed at $1.00 regardless",
+    };
+  }
+  return {
+    action: "MERGE",
+    netSell,
+    reason:
+      `merge for $${SET_REDEEM_VALUE.toFixed(2)}/set — book only pays ` +
+      `$${netSell.toFixed(4)} net (cost $${opts.buyPerSet.toFixed(3)})`,
+  };
+}
+
 export type HedgeConfig = {
   /** Hard ceiling on deliberation. Past this the engine MUST act. */
   maxWaitMs: number;
