@@ -1,0 +1,450 @@
+// Post-fill hedge brain — pure math, no I/O.
+//
+// WHY THIS EXISTS
+// ---------------
+// When one leg of a delta-neutral pair fills, the other leg is an orphan and the
+// wallet is directional. The engine must decide, continuously: wait briefly for
+// the opposite leg to fill, or hedge now — and it must stop deliberating entirely
+// once inventory risk breaches its limits.
+//
+// The previous rule priced the hedge at `SET_NEVER_LOSE_MAX - avg - tick`, i.e.
+// it insisted the COMPLETED SET still cost under $1.00. That invariant is only
+// guaranteeable at ENTRY, while both legs are unfilled and we control both prices.
+// Once a leg fills, `avg` is SUNK, and the constraint's feasible set can be empty:
+// the orphan exists precisely BECAUSE the market moved, and that same move pushed
+// the other leg above the cap. The hedge then rests below the entire book, matches
+// zero taker prints, and never fills — which is the bug this module fixes.
+//
+// The right post-fill question is not "is completing the set profitable" (usually
+// it is not) but "is completing the set CHEAPER THAN THE EXIT WE ALREADY ACCEPT".
+//
+// THE PARITY BOUND
+// ----------------
+// Hold `q` shares of the orphan at cost `a`; orphan best bid `bOrphan`.
+//     FLATTEN   P&L = (bOrphan - a) * q
+//     HEDGE @ p P&L = (1 - a - p) * q        (a complete set redeems for $1.00)
+// These are equal at  p = 1 - bOrphan.
+//
+// For complementary binary tokens, buying the complement at its ask and selling
+// the orphan at its bid are THE SAME TRADE. Parity is the no-arbitrage identity
+// between the two books, not a heuristic. Any hedge at or below it is provably no
+// worse than flattening — an action the engine already takes unconditionally at
+// grace expiry — so it introduces ZERO new loss versus today's worst case, while
+// additionally removing path risk, stop-loss exposure, the post-stop market
+// cooldown, and the WARN/EMERGENCY state that blocks all new entries.
+//
+// The existing stop-loss budget also self-enforces here: the engine already exits
+// when `bOrphan <= a - ORPHAN_STOP_LOSS`, so while it is still holding we have
+// `1 - bOrphan < 1 - a + ORPHAN_STOP_LOSS`. The set therefore cannot cost more
+// than $1.04 in normal operation — the same 4c/share the flatten path already
+// spends. `hardMaxSetLossPerShare` is a backstop for BOOK GAPS only.
+import { assessInventory, type InventoryAssessment } from "./adnre";
+import { expectedFillMinutes, flowPerMinute, tapeDrift } from "./quote-strategy";
+import { queueAheadOf } from "./paper-matcher.server";
+import { fillProbabilities } from "@/engine/master-decision";
+import { orderScore, qNormal, REWARD_SCALING_C } from "./reward-engine";
+import { floorToTick } from "./market-data.server";
+import type { LiveBook, LiveBookRow, TradePrint } from "./market-data.server";
+
+export type HedgeAction = "WAIT" | "HEDGE_TAKER" | "HEDGE_RESTING" | "REDUCE" | "FLATTEN";
+
+export type HedgeConfig = {
+  /** Hard ceiling on deliberation. Past this the engine MUST act. */
+  maxWaitMs: number;
+  /** Gap backstop only — parity normally binds first. */
+  hardMaxSetLossPerShare: number;
+  /** Stop + flatten slip, for modelling the no-fill outcome. */
+  worstFlattenLossPerShare: number;
+  /** ABSOLUTE $ cap on unhedged notional (strategy_settings.max_inventory_usdc). */
+  maxInventoryUsd: number;
+  warnFrac: number;
+  emergencyFrac: number;
+  /** Edge (as a fraction of worst-case flatten loss) WAIT must beat under WARN. */
+  warnEdgeFrac: number;
+  /** Weight on the unmeasured-gap carry charge, as a fraction of the stop budget. */
+  inventoryCarryFraction: number;
+  driftWindowMs: number;
+  /** Tick improvements above bestBid to evaluate for the resting hedge. */
+  restLadderTicks: number;
+  snapshotsPerMinute: number;
+};
+
+export const DEFAULT_HEDGE_CONFIG: HedgeConfig = {
+  maxWaitMs: 30_000,
+  hardMaxSetLossPerShare: 0.1,
+  worstFlattenLossPerShare: 0.05,
+  maxInventoryUsd: 2000,
+  warnFrac: 0.05,
+  emergencyFrac: 0.1,
+  warnEdgeFrac: 0.2,
+  inventoryCarryFraction: 0.25,
+  driftWindowMs: 60 * 60_000,
+  restLadderTicks: 3,
+  snapshotsPerMinute: 1,
+};
+
+export type HedgeDecisionInput = {
+  orphan: {
+    outcome: "YES" | "NO";
+    tokenId: string;
+    qty: number;
+    avgPrice: number;
+    ageMs: number;
+  };
+  bookOrphan: LiveBook;
+  bookMissing: LiveBook;
+  missingTokenId: string;
+  tick: number;
+  trades: TradePrint[];
+  /** Wallet-level totals, for assessInventory. */
+  inventory: { yesValueUsd: number; noValueUsd: number; equityUsd: number };
+  cashUsd: number;
+  /** Omitted => rewardWhileWaiting = 0 (conservative). */
+  reward?: {
+    poolUsdPerDay: number;
+    maxSpread: number;
+    minSize: number;
+    competingQMin: number;
+  };
+  /** True when a hedge is ALREADY resting at/near the chosen price. */
+  hedgeAlreadyResting?: boolean;
+  nowMs?: number;
+};
+
+export type RestCandidate = { price: number; pFill: number; ev: number };
+
+export type HedgeDecision = {
+  action: HedgeAction;
+  /** HEDGE_*: buy price on the missing side. REDUCE/FLATTEN: the bid we sell into. */
+  price?: number;
+  /** HEDGE_*: shares to buy. REDUCE/FLATTEN: shares to sell. */
+  qty?: number;
+  /** Ceiling the caller MUST enforce on any hedge purchase. Replaces `cap`. */
+  maxHedgePrice: number;
+  /** avgPrice + maxHedgePrice. Replaces `setCap` in the taker-heal gate. */
+  maxSetCost: number;
+  reason: string;
+  /** True when inventory limits or the wait ceiling short-circuited the EV compare. */
+  forced: boolean;
+  inventory: InventoryAssessment;
+  ev: {
+    taker: number;
+    wait: number;
+    flatten: number;
+    best: number;
+    pFill: number;
+    expectedFillMinutes: number;
+    queueAhead: number;
+    flowPerMin: number;
+    askVwap: number;
+    rewardWhileWaitingUsd: number;
+    adverseDriftPerShare: number;
+    inventoryCarryUsd: number;
+    restCandidates: RestCandidate[];
+  };
+};
+
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+
+/** VWAP to fill `qty` by walking book levels. Infinity when the side is too thin —
+ *  the honest answer, and the one that stops the taker branch inventing a fill
+ *  that the book cannot actually provide. */
+export function vwapToFill(levels: LiveBookRow[], qty: number): number {
+  if (!(qty > 0)) return Infinity;
+  let remaining = qty;
+  let cost = 0;
+  for (const lvl of levels) {
+    if (remaining <= 1e-9) break;
+    const take = Math.min(remaining, lvl.size);
+    cost += take * lvl.price;
+    remaining -= take;
+  }
+  if (remaining > 1e-9) return Infinity; // not enough depth to complete the clip
+  return cost / qty;
+}
+
+/**
+ * Decide what to do with a one-sided (orphan) position.
+ *
+ * Implements, in order:
+ *   1. Inventory assessment (continuous risk, plus the hard limits).
+ *   2. SHORT-CIRCUIT on EMERGENCY or on the wait ceiling — no deliberation.
+ *   3. Otherwise compare EV(wait) vs EV(cross now) vs EV(flatten) and take the max.
+ *
+ * Ties go to the CERTAIN branch over the uncertain one, mirroring
+ * chooseQuoteDepth's "ties go deeper (safer)" convention.
+ */
+export function decideHedge(
+  input: HedgeDecisionInput,
+  cfgIn: Partial<HedgeConfig> = {},
+): HedgeDecision {
+  const cfg: HedgeConfig = { ...DEFAULT_HEDGE_CONFIG, ...cfgIn };
+  const now = input.nowMs ?? Date.now();
+  const { orphan, bookOrphan, bookMissing, tick } = input;
+
+  const q = Math.max(0, orphan.qty);
+  const a = Math.max(0, orphan.avgPrice);
+  const bOrph = Math.max(0, bookOrphan.bestBid);
+
+  // ── The ceiling (see the parity derivation in the module header) ───────────
+  const parityCap = 1 - bOrph;
+  const gapBackstop = 1 - a + cfg.hardMaxSetLossPerShare;
+  const maxHedgePrice = Math.min(parityCap, gapBackstop, 1 - tick);
+  const maxSetCost = a + maxHedgePrice;
+
+  // ── Inventory: continuous stress + the two hard limits ────────────────────
+  const inventory = assessInventory({
+    yesValueUsd: input.inventory.yesValueUsd,
+    noValueUsd: input.inventory.noValueUsd,
+    equityUsd: input.inventory.equityUsd,
+    warnFrac: cfg.warnFrac,
+    emergencyFrac: cfg.emergencyFrac,
+  });
+  const unhedgedUsd = q * a;
+  const hardBreach = unhedgedUsd > cfg.maxInventoryUsd;
+
+  // ── Branch 1: HEDGE_TAKER — cross the missing side now. Certain. ──────────
+  const askVwap = vwapToFill(bookMissing.asks, q);
+  const evTaker = Number.isFinite(askVwap) ? (1 - a - askVwap) * q : -Infinity;
+  const takerAffordable = Number.isFinite(askVwap) && askVwap * q <= input.cashUsd + 1e-9;
+  const takerAllowed = Number.isFinite(askVwap) && askVwap <= maxHedgePrice + 1e-9;
+  const takerFeasible = takerAffordable && takerAllowed;
+
+  // Partial hedge when cash is short — hedge what we can, flatten the rest.
+  const affordableQty = Number.isFinite(askVwap)
+    ? Math.floor(input.cashUsd / Math.max(askVwap, 1e-9))
+    : 0;
+
+  // ── Branch 3: FLATTEN — sell the orphan into its own bid. Certain. ────────
+  const orphanBidVwap = vwapToFill(bookOrphan.bids, q);
+  const flattenPrice = Number.isFinite(orphanBidVwap) ? orphanBidVwap : bOrph;
+  const evFlatten = (flattenPrice - a) * q;
+
+  // ── Branch 2: WAIT / HEDGE_RESTING — rest at r and hope it fills ──────────
+  //
+  // Horizon is the REMAINING wait budget, not the legacy grace window: the
+  // engine has committed to acting within `maxWaitMs`, so that is the only
+  // window in which a resting hedge can actually save us the spread.
+  const waitBudgetMs = Math.max(0, cfg.maxWaitMs - orphan.ageMs);
+  const waitMin = waitBudgetMs / 60_000;
+
+  // Adverse drift on the ORPHAN leg over the horizon. Only adverse moves are
+  // credited: a favourable move is the case where the hedge fills anyway, so
+  // counting it in the no-fill branch would double-count. A null drift (tape too
+  // thin to judge) contributes zero — silence is not evidence of a trend.
+  const driftRaw = tapeDrift(input.trades, orphan.tokenId, cfg.driftWindowMs, now);
+  const driftPerMin = driftRaw == null ? 0 : driftRaw / (cfg.driftWindowMs / 60_000);
+  const adverseDriftPerShare = Math.max(
+    Math.min(0, driftPerMin * waitMin),
+    -cfg.worstFlattenLossPerShare,
+  );
+  // The stop-loss is the floor on how bad the no-fill exit can get.
+  const bFuture = Math.max(a - cfg.worstFlattenLossPerShare, bOrph + adverseDriftPerShare);
+  const evNoFill = Math.max((bFuture - a) * q, Number.isFinite(askVwap) ? evTaker : -Infinity);
+
+  // Carry charge for unmeasured gap risk — the tape can be silent right up to a
+  // jump, which the drift term structurally cannot see. Scales with how stressed
+  // inventory already is, so risk bites CONTINUOUSLY rather than only at a
+  // threshold. Deliberately modest; it overlaps mildly with the drift term.
+  const invStress = 1 + inventory.fracOfEquity / Math.max(cfg.warnFrac, 1e-9);
+  const carryPerShareMin =
+    (cfg.inventoryCarryFraction * cfg.worstFlattenLossPerShare) /
+    Math.max(cfg.maxWaitMs / 60_000, 1e-9);
+
+  const restCandidates: RestCandidate[] = [];
+  let bestRest: { price: number; ev: number; pFill: number; eta: number; queue: number; flow: number } | null =
+    null;
+
+  for (let k = 0; k <= cfg.restLadderTicks; k++) {
+    const raw = Math.min(bookMissing.bestBid + k * tick, maxHedgePrice);
+    const r = floorToTick(raw, tick);
+    if (!(r > 0) || r >= bookMissing.bestAsk) continue; // never cross with a maker order
+    if (r > maxHedgePrice + 1e-9) continue;
+    if (r * q > input.cashUsd + 1e-9) continue; // cannot fund this hedge
+
+    const queue = queueAheadOf(bookMissing, "BUY", r);
+    const flow = flowPerMinute(input.trades, input.missingTokenId, "BUY", r, now);
+    const eta = expectedFillMinutes(queue, flow);
+    // fullWithinTtl, NOT partial: a partially filled hedge is still an orphan.
+    const pFill = fillProbabilities({
+      queueAhead: queue,
+      sizeRemaining: q,
+      flowPerMin: flow,
+      ttlRemainingMin: waitMin,
+      snapshotsPerMinute: cfg.snapshotsPerMinute,
+    }).fullWithinTtl;
+
+    // Reward earned while the hedge rests. A lone hedge is ONE-SIDED liquidity,
+    // so it scores at 1/c. Over a 30s horizon this is deliberately tiny — the
+    // wait branch must be justified by price improvement, not by rewards.
+    let rewardWait = 0;
+    if (input.reward && q >= input.reward.minSize) {
+      const dist = Math.abs(bookMissing.midpoint - r);
+      const sHedge = (orderScore(input.reward.maxSpread, dist) * q) / REWARD_SCALING_C;
+      const share = qNormal(sHedge, input.reward.competingQMin);
+      const lifetimeMin = Math.min(waitMin, Number.isFinite(eta) ? eta : waitMin);
+      rewardWait = input.reward.poolUsdPerDay * share * (lifetimeMin / 1440);
+    }
+
+    const lifetimeMin = Math.min(waitMin, Number.isFinite(eta) ? eta : waitMin);
+    const carry = carryPerShareMin * q * lifetimeMin * invStress;
+    const ev = pFill * (1 - a - r) * q + (1 - pFill) * evNoFill + rewardWait - carry;
+
+    restCandidates.push({ price: r, pFill: +pFill.toFixed(4), ev: +ev.toFixed(4) });
+    if (!bestRest || ev > bestRest.ev) {
+      bestRest = { price: r, ev, pFill, eta, queue, flow };
+    }
+  }
+
+  const evWait = bestRest ? bestRest.ev : -Infinity;
+
+  // Reward/carry for the CHOSEN candidate, surfaced for the log line.
+  let rewardWhileWaitingUsd = 0;
+  let inventoryCarryUsd = 0;
+  if (bestRest) {
+    const lifetimeMin = Math.min(
+      waitMin,
+      Number.isFinite(bestRest.eta) ? bestRest.eta : waitMin,
+    );
+    inventoryCarryUsd = carryPerShareMin * q * lifetimeMin * invStress;
+    if (input.reward && q >= input.reward.minSize) {
+      const dist = Math.abs(bookMissing.midpoint - bestRest.price);
+      const sHedge = (orderScore(input.reward.maxSpread, dist) * q) / REWARD_SCALING_C;
+      rewardWhileWaitingUsd =
+        input.reward.poolUsdPerDay *
+        qNormal(sHedge, input.reward.competingQMin) *
+        (lifetimeMin / 1440);
+    }
+  }
+
+  const evBlock = {
+    taker: +(Number.isFinite(evTaker) ? evTaker : -1e9).toFixed(4),
+    wait: +(Number.isFinite(evWait) ? evWait : -1e9).toFixed(4),
+    flatten: +evFlatten.toFixed(4),
+    best: 0,
+    pFill: bestRest ? +bestRest.pFill.toFixed(4) : 0,
+    expectedFillMinutes: bestRest ? bestRest.eta : Infinity,
+    queueAhead: bestRest ? bestRest.queue : 0,
+    flowPerMin: bestRest ? +(bestRest.flow ?? 0).toFixed(4) : 0,
+    askVwap: Number.isFinite(askVwap) ? +askVwap.toFixed(6) : Infinity,
+    rewardWhileWaitingUsd: +rewardWhileWaitingUsd.toFixed(6),
+    adverseDriftPerShare: +adverseDriftPerShare.toFixed(6),
+    inventoryCarryUsd: +inventoryCarryUsd.toFixed(6),
+    restCandidates,
+  };
+
+  const base = { maxHedgePrice, maxSetCost, inventory };
+
+  /** Choose between the two CERTAIN branches; used by every forced path. */
+  const certain = (reason: string, forced: boolean): HedgeDecision => {
+    // Cash-short but partially hedgeable: hedge what we can, flatten the rest.
+    if (takerAllowed && !takerAffordable && affordableQty >= 1 && affordableQty < q) {
+      return {
+        ...base,
+        action: "REDUCE",
+        price: flattenPrice,
+        qty: +(q - affordableQty).toFixed(2),
+        reason: `${reason}; cash covers only ${affordableQty}/${q} sh — hedge partial, flatten remainder`,
+        forced,
+        ev: { ...evBlock, best: +Math.max(evTaker, evFlatten).toFixed(4) },
+      };
+    }
+    if (takerFeasible && evTaker >= evFlatten) {
+      return {
+        ...base,
+        action: "HEDGE_TAKER",
+        price: +askVwap.toFixed(6),
+        qty: q,
+        reason,
+        forced,
+        ev: { ...evBlock, best: +evTaker.toFixed(4) },
+      };
+    }
+    return {
+      ...base,
+      action: "FLATTEN",
+      price: flattenPrice,
+      qty: q,
+      reason: takerFeasible
+        ? reason
+        : `${reason}; taker infeasible (${!takerAllowed ? "above parity cap" : "insufficient cash"})`,
+      forced,
+      ev: { ...evBlock, best: +evFlatten.toFixed(4) },
+    };
+  };
+
+  // ── 2. SHORT-CIRCUIT: inventory limits and the wait ceiling ───────────────
+  // The requirement's second sentence: past these, EV does NOT get to argue for
+  // waiting. Hedge or reduce, immediately.
+  if (inventory.state === "EMERGENCY") {
+    return certain(
+      `EMERGENCY inventory ${(inventory.fracOfEquity * 100).toFixed(1)}% of equity ` +
+        `(> ${(cfg.emergencyFrac * 100).toFixed(0)}%) — immediate hedge, no wait`,
+      true,
+    );
+  }
+  if (hardBreach) {
+    return certain(
+      `unhedged $${unhedgedUsd.toFixed(2)} > max_inventory_usdc $${cfg.maxInventoryUsd.toFixed(2)} ` +
+        `— immediate hedge, no wait`,
+      true,
+    );
+  }
+  if (orphan.ageMs >= cfg.maxWaitMs) {
+    return certain(
+      `wait ceiling reached (${Math.round(orphan.ageMs / 1000)}s >= ` +
+        `${Math.round(cfg.maxWaitMs / 1000)}s) — must act`,
+      true,
+    );
+  }
+
+  // ── 3. EV comparison ──────────────────────────────────────────────────────
+  const restFeasible = bestRest !== null;
+
+  // Under WARN, waiting must EARN its keep by a margin, not merely tie.
+  const edgeRequired =
+    inventory.state === "WARN" ? cfg.warnEdgeFrac * q * cfg.worstFlattenLossPerShare : 0;
+  const bestCertain = Math.max(takerFeasible ? evTaker : -Infinity, evFlatten);
+
+  if (restFeasible && evWait > bestCertain + edgeRequired) {
+    const r = bestRest!;
+    // A hedge already resting at this price needs no new order — just hold.
+    if (input.hedgeAlreadyResting) {
+      return {
+        ...base,
+        action: "WAIT",
+        price: r.price,
+        qty: q,
+        reason:
+          `hedge resting @ $${r.price.toFixed(3)}, pFill ${(r.pFill * 100).toFixed(0)}% ` +
+          `within ${(waitBudgetMs / 1000).toFixed(0)}s — waiting beats crossing ` +
+          `($${evWait.toFixed(2)} vs $${bestCertain.toFixed(2)})`,
+        forced: false,
+        ev: { ...evBlock, best: +evWait.toFixed(4) },
+      };
+    }
+    return {
+      ...base,
+      action: "HEDGE_RESTING",
+      price: r.price,
+      qty: q,
+      reason:
+        `rest @ $${r.price.toFixed(3)} (bid $${bookMissing.bestBid.toFixed(3)}, ` +
+        `queue ${r.queue.toFixed(0)}, flow ${r.flow.toFixed(1)}/min, ` +
+        `pFill ${(r.pFill * 100).toFixed(0)}%) — beats crossing @ $${
+          Number.isFinite(askVwap) ? askVwap.toFixed(3) : "n/a"
+        } by $${(evWait - bestCertain).toFixed(2)}` +
+        (edgeRequired > 0 ? ` (WARN edge $${edgeRequired.toFixed(2)} cleared)` : ""),
+      forced: false,
+      ev: { ...evBlock, best: +evWait.toFixed(4) },
+    };
+  }
+
+  const why = !restFeasible
+    ? "no fundable resting price under the parity cap"
+    : inventory.state === "WARN"
+      ? `WARN inventory — waiting ($${evWait.toFixed(2)}) did not clear certain ` +
+        `($${bestCertain.toFixed(2)}) by the required $${edgeRequired.toFixed(2)}`
+      : `crossing beats waiting ($${bestCertain.toFixed(2)} vs $${evWait.toFixed(2)})`;
+  return certain(why, false);
+}

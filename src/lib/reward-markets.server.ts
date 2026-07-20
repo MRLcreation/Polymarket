@@ -175,16 +175,100 @@ export async function syncRewardMarketsFromClob(): Promise<void> {
 
     if (top.length > 0) {
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      // onConflict "slug": only the columns above are updated, so volume_24h from
-      // the Gamma sync is preserved on markets that appear in both feeds.
-      const { error } = await supabaseAdmin.from("markets").upsert(top, { onConflict: "slug" });
-      if (error) {
-        console.warn("[reward-sync] upsert error", error.message);
-        return;
+      // `markets` carries TWO unique indexes: markets_slug_uidx AND
+      // markets_condition_id_uidx. Upserting with onConflict:"slug" meant that a
+      // market whose slug was new but whose condition_id already existed took the
+      // INSERT path and then violated the condition_id index — which aborted the
+      // WHOLE batch and returned early. Result: the CLOB reward sync wrote
+      // nothing, every run, so the only fresh markets were the ~40 the Gamma
+      // sync covers and the engine's candidate pool collapsed to single digits.
+      //
+      // condition_id is Polymarket's stable market identity (slugs can change),
+      // so it is the correct conflict target. Dedupe on it first so one payload
+      // can't self-collide, then fall back to row-by-row on failure: one bad row
+      // must never cost us the other 299.
+      // Only `slug` has a FULL unique index; markets_condition_id_uidx is
+      // PARTIAL (WHERE condition_id IS NOT NULL) and therefore cannot be an
+      // ON CONFLICT target. So the batch must upsert on slug — but any row
+      // whose condition_id already belongs to a DIFFERENT slug would take the
+      // INSERT path and violate the condition_id index, aborting the entire
+      // batch. That is what happened on every run: 0 reward markets written,
+      // leaving only the ~40 markets the Gamma sync covers.
+      //
+      // Split the payload: slug-renamed markets are UPDATEd by condition_id,
+      // everything else goes through the fast batch upsert on slug.
+      // Dedupe on BOTH unique keys. The CLOB feed legitimately returns several
+      // slugs sharing one condition_id (re-listed markets), and two rows with
+      // the same condition_id in a single INSERT violate the index inside the
+      // statement itself — before any existing row is even consulted.
+      const bySlug = new Map<string, MarketUpsertRow>();
+      for (const r of top) {
+        const prev = bySlug.get(r.slug);
+        if (!prev || r.rewards_daily_rate > prev.rewards_daily_rate) bySlug.set(r.slug, r);
       }
+      const byCondition = new Map<string, MarketUpsertRow>();
+      for (const r of bySlug.values()) {
+        const prev = byCondition.get(r.condition_id);
+        if (!prev || r.rewards_daily_rate > prev.rewards_daily_rate) {
+          byCondition.set(r.condition_id, r);
+        }
+      }
+      const deduped = [...byCondition.values()];
+      const intraDupes = bySlug.size - deduped.length;
+
+      // condition_id is a 66-char hex string; 300 of them in one .in() blows the
+      // request URL limit and the query fails silently. Chunk it.
+      const slugByCondition = new Map<string, string>();
+      const CHUNK = 40;
+      for (let i = 0; i < deduped.length; i += CHUNK) {
+        const ids = deduped.slice(i, i + CHUNK).map((r) => r.condition_id);
+        const { data: existing, error: exErr } = await supabaseAdmin
+          .from("markets")
+          .select("slug,condition_id")
+          .in("condition_id", ids);
+        if (exErr) {
+          console.warn("[reward-sync] existing-market lookup failed:", exErr.message);
+          continue;
+        }
+        for (const e of (existing ?? []) as { slug: string; condition_id: string }[]) {
+          if (e.condition_id) slugByCondition.set(e.condition_id, e.slug);
+        }
+      }
+
+      const renamed = deduped.filter((r) => {
+        const known = slugByCondition.get(r.condition_id);
+        return known != null && known !== r.slug;
+      });
+      const upsertable = deduped.filter((r) => {
+        const known = slugByCondition.get(r.condition_id);
+        return known == null || known === r.slug;
+      });
+
+      let written = 0;
+      if (upsertable.length > 0) {
+        const { error } = await supabaseAdmin
+          .from("markets")
+          .upsert(upsertable, { onConflict: "slug" });
+        if (error) console.warn("[reward-sync] batch upsert error", error.message);
+        else written += upsertable.length;
+      }
+
+      // Slug renames: address the row by its stable identity instead.
+      let renamedOk = 0;
+      for (const r of renamed) {
+        const { slug: _slug, ...rest } = r;
+        const { error: updErr } = await supabaseAdmin
+          .from("markets")
+          .update(rest)
+          .eq("condition_id", r.condition_id);
+        if (!updErr) renamedOk++;
+      }
+      written += renamedOk;
+
       console.log(
-        `[reward-sync] synced top ${top.length} of ${rows.length} reward markets from CLOB ` +
-          `(max rate $${top[0].rewards_daily_rate}/day)`,
+        `[reward-sync] synced ${written}/${deduped.length} reward markets from CLOB ` +
+          `(${rows.length} fetched, ${intraDupes} intra-batch condition dupes dropped, ` +
+          `${renamed.length} slug-renamed, max rate $${top[0].rewards_daily_rate}/day)`,
       );
     }
   } catch (e) {

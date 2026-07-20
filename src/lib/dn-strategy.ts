@@ -43,7 +43,26 @@ type LegInputs = {
   book: LiveBook;
   tick: number;
   maxSpread: number;
+  /** Where inside the reward band to rest, as a fraction of `maxSpread`.
+   *  0 = at the midpoint (max score, max fill risk), 1 = the band edge (zero
+   *  score). Defaults to REWARD_BAND_TARGET_FRAC. */
+  bandTargetFrac?: number;
 };
+
+/**
+ * Target distance from the midpoint, as a fraction of the rewards max spread.
+ *
+ * Polymarket scores each order S(v,s) = ((v − s)/v)², so the score decays
+ * QUADRATICALLY with distance from the (size-adjusted) midpoint and hits zero
+ * at the band edge. 0.4 keeps S ≈ 0.36 — a real score — while still leaving
+ * 60% of the band as a buffer before the order stops earning entirely.
+ *
+ * This is the single most consequential number in the farming strategy: the
+ * previous implementation effectively rested every quote at the best bid, which
+ * on any book wider than the band scores EXACTLY ZERO. Sitting at the bid is
+ * optimal for avoiding fills and worthless for earning rewards.
+ */
+export const REWARD_BAND_TARGET_FRAC = 0.4;
 
 /** Real liquidity available near the touch: Σ size of the top `levels` ask
  *  levels — "how many shares does the market actually have for sale here".
@@ -68,26 +87,28 @@ export function computeDnLegPrice(leg: LegInputs): number | null {
   if (tick <= 0) return null;
   if (bookSpread < tick - 1e-9) return null;
 
-  // Layer-4 offset: half the tighter of the rewards-max-spread and the
-  // current top-of-book spread. Guarantees a non-zero buffer below mid.
-  const offset = Math.min(maxSpread, bookSpread) / 2;
-  if (offset <= 0) return null;
+  // Anchor to the REWARD BAND, not to the book. The score depends on distance
+  // from the midpoint; queue position does not enter the formula at all.
+  //
+  // (The previous implementation computed an offset here and then clamped the
+  // result to bestBid in BOTH directions — `< bestBid` and `> bestBid` — so the
+  // only surviving value was bestBid itself and the offset was dead code. On a
+  // book wider than the band that scores exactly zero, which is why 34 of 37
+  // live resting orders were measured outside their band earning nothing.)
+  const frac = Math.max(0, Math.min(1, leg.bandTargetFrac ?? REWARD_BAND_TARGET_FRAC));
+  if (!(maxSpread > 0)) return null;
+  const targetOffset = maxSpread * frac;
 
-  const rawBuyPrice = book.midpoint - offset;
-  let buyPrice = floorToTick(rawBuyPrice, tick);
+  let buyPrice = floorToTick(book.midpoint - targetOffset, tick);
 
-  // Price improvement: if our passive price sits BEHIND the best bid, bump
-  // it up to join the top of the queue. Without this we sit behind the
-  // queue forever on thin books and never get filled.
+  // Never cross: stay strictly inside the ask.
+  const maxPassive = floorToTick(book.bestAsk - tick, tick);
+  if (buyPrice > maxPassive) buyPrice = maxPassive;
+
+  // If the band target sits BEHIND the best bid, the book is tighter than the
+  // reward band. Joining the bid is then both the best queue position AND a
+  // near-maximal score (s is only half the book spread), so take it.
   if (buyPrice < book.bestBid) {
-    buyPrice = floorToTick(book.bestBid, tick);
-  }
-
-  // If computed price drifted above bestBid (common with 0.001 tick size when
-  // live midpoint shifts up slightly), cap at bestBid rather than refusing to
-  // quote entirely — silencing ALL quotes for a market is far worse for the
-  // delta-neutral LP strategy than sitting one tick behind the best bid.
-  if (buyPrice > book.bestBid) {
     buyPrice = floorToTick(book.bestBid, tick);
   }
 

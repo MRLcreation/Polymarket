@@ -48,10 +48,44 @@ test("never crosses the ask on either leg (strictly passive)", () => {
   });
   const qYes = quotes.find((q) => q.outcome === "YES")!;
   const qNo = quotes.find((q) => q.outcome === "NO")!;
+  // "Passive" means NEVER CROSSING THE ASK. It does NOT mean staying at/below
+  // the best bid: on a book wider than the reward band, resting at the bid
+  // scores exactly zero, so the maker is expected to quote INSIDE the spread.
   assert.ok(qYes.price < bookYes.bestAsk, "YES leg crossed ask");
   assert.ok(qNo.price < bookNo.bestAsk, "NO leg crossed ask");
-  assert.ok(qYes.price <= bookYes.bestBid, "YES leg stepped over best bid");
-  assert.ok(qNo.price <= bookNo.bestBid, "NO leg stepped over best bid");
+});
+
+// ── Reward-band pricing (regression: quotes used to always rest at bestBid) ──
+
+test("wide book: prices at the reward-band target, INSIDE the spread", () => {
+  // Book 0.40/0.60 -> mid 0.50, half-spread 0.10. Reward band v = 0.045.
+  // Old behaviour returned bestBid 0.40 -> s = 0.10 -> s/v = 2.2 -> score ZERO.
+  const b = book(0.4, 0.6);
+  const p = computeDnLegPrice({ book: b, tick: 0.001, maxSpread: 0.045 });
+  assert.ok(p != null, "should quote a wide book");
+  assert.ok(p! > b.bestBid, `expected a price inside the spread, got ${p} (bestBid ${b.bestBid})`);
+  assert.ok(p! < b.bestAsk, "must never cross the ask");
+
+  const s = Math.abs(b.midpoint - p!);
+  const v = 0.045;
+  assert.ok(s < v, `distance from mid ${s} must be INSIDE the reward band ${v}`);
+  // S = ((v - s)/v)^2 must be a real score, not the ~0 the old code produced.
+  const S = ((v - s) / v) ** 2;
+  assert.ok(S > 0.25, `reward score ${S.toFixed(3)} too low — quote is near the band edge`);
+});
+
+test("tight book: band target falls behind the bid, so join the bid", () => {
+  // Book 0.499/0.501 is far tighter than the band; mid - 0.4v = 0.482 would sit
+  // behind the queue for no reward gain. Joining the bid scores ~0.96 anyway.
+  const b = book(0.499, 0.501);
+  const p = computeDnLegPrice({ book: b, tick: 0.001, maxSpread: 0.045 });
+  assert.equal(p, 0.499, `expected to join the best bid, got ${p}`);
+});
+
+test("bandTargetFrac is honoured (0 = at the midpoint)", () => {
+  const b = book(0.4, 0.6);
+  const p = computeDnLegPrice({ book: b, tick: 0.001, maxSpread: 0.045, bandTargetFrac: 0 });
+  assert.ok(Math.abs(p! - b.midpoint) <= 0.001 + 1e-9, `expected ~mid, got ${p}`);
 });
 
 test("prices are exact multiples of their tick (floor-snapped)", () => {

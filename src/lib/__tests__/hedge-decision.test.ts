@@ -1,0 +1,398 @@
+// Standalone runner — `bun run src/lib/__tests__/hedge-decision.test.ts`.
+// Pins the post-fill hedge brain: the parity ceiling, the wait-vs-cross EV
+// comparison, and the inventory short-circuits.
+//
+// T1 is the regression that matters: it reproduces the reported bug (hedge
+// placed but never fills) and asserts the new ceiling reaches the market.
+import { strict as assert } from "node:assert";
+import { decideHedge, vwapToFill, DEFAULT_HEDGE_CONFIG } from "../hedge-decision";
+import type { HedgeDecisionInput } from "../hedge-decision";
+import type { LiveBook, LiveBookRow, TradePrint } from "../market-data.server";
+
+const tests: { name: string; run: () => void }[] = [];
+const test = (name: string, run: () => void) => tests.push({ name, run });
+
+const NOW = 50_000_000;
+const YES_TOK = "tok_yes";
+const NO_TOK = "tok_no";
+
+/** The old, broken ceiling — kept here so T1 can assert we escaped it. */
+const SET_NEVER_LOSE_MAX = 0.999;
+const oldCap = (avg: number, tick: number) => SET_NEVER_LOSE_MAX - avg - tick;
+
+function book(bids: LiveBookRow[], asks: LiveBookRow[]): LiveBook {
+  const bestBid = bids[0]?.price ?? 0;
+  const bestAsk = asks[0]?.price ?? 0;
+  return {
+    bids,
+    asks,
+    bestBid,
+    bestAsk,
+    midpoint: (bestBid + bestAsk) / 2,
+    spread: bestAsk - bestBid,
+    ts: NOW,
+  };
+}
+
+const print = (
+  asset: string,
+  side: "BUY" | "SELL",
+  price: number,
+  size: number,
+  minsAgo: number,
+): TradePrint => ({ asset, side, price, size, timestampMs: NOW - minsAgo * 60_000 });
+
+/** The reported scenario: bid YES/NO 0.485; YES fills; NO has risen to ~0.54. */
+function bugScenario(over: Partial<HedgeDecisionInput> = {}): HedgeDecisionInput {
+  return {
+    orphan: { outcome: "YES", tokenId: YES_TOK, qty: 100, avgPrice: 0.485, ageMs: 0 },
+    bookOrphan: book([{ price: 0.455, size: 5000 }], [{ price: 0.465, size: 5000 }]),
+    bookMissing: book([{ price: 0.535, size: 5000 }], [{ price: 0.545, size: 5000 }]),
+    missingTokenId: NO_TOK,
+    tick: 0.001,
+    trades: [],
+    inventory: { yesValueUsd: 48.5, noValueUsd: 0, equityUsd: 10_000 },
+    cashUsd: 5_000,
+    nowMs: NOW,
+    ...over,
+  };
+}
+
+// ── T1: REGRESSION — the unfillable hedge ───────────────────────────────────
+
+test("T1 regression: ceiling reaches the market (old cap 0.513 could not)", () => {
+  const d = decideHedge(bugScenario());
+
+  // The old formula produced 0.999 - 0.485 - 0.001 = 0.513, which sits BELOW
+  // the entire NO book (bestBid 0.535) and therefore matched zero taker prints.
+  const legacy = oldCap(0.485, 0.001);
+  assert.ok(Math.abs(legacy - 0.513) < 1e-9, `legacy cap should be 0.513, got ${legacy}`);
+  assert.ok(
+    d.maxHedgePrice > legacy,
+    `new ceiling ${d.maxHedgePrice} must exceed the legacy cap ${legacy}`,
+  );
+
+  // Parity: 1 - orphan bestBid = 1 - 0.455 = 0.545 — it reaches the ask.
+  assert.ok(
+    Math.abs(d.maxHedgePrice - 0.545) < 1e-9,
+    `expected parity ceiling 0.545, got ${d.maxHedgePrice}`,
+  );
+  assert.ok(d.maxHedgePrice >= 0.545 - 1e-9, "ceiling must reach the missing-side ask");
+
+  // It must not sit and rot.
+  assert.notEqual(d.action, "WAIT");
+
+  // Whatever it chose must be executable against the real book.
+  if (d.action === "HEDGE_RESTING") {
+    assert.ok(
+      d.price! > 0.535 - 1e-9,
+      `resting hedge ${d.price} must be at or inside the spread, not behind the book`,
+    );
+  } else if (d.action === "HEDGE_TAKER") {
+    assert.ok(d.price! <= 0.545 + 1e-9);
+    // The old setCap of 1.01 refused this set; the new one allows it.
+    assert.ok(d.maxSetCost >= 1.03, `maxSetCost ${d.maxSetCost} must admit a 1.03 set`);
+  }
+
+  // Backstop still holds.
+  assert.ok(d.maxSetCost <= 1 + DEFAULT_HEDGE_CONFIG.hardMaxSetLossPerShare + 1e-9);
+});
+
+// ── T2: the parity identity ─────────────────────────────────────────────────
+
+test("T2 parity: ceiling = 1 - orphanBestBid, and it is the indifference point", () => {
+  const d = decideHedge(bugScenario());
+  assert.ok(Math.abs(d.maxHedgePrice - (1 - 0.455)) < 1e-9);
+
+  // At exactly p = 1 - bOrphan the two certain branches are indifferent.
+  const q = 100;
+  const a = 0.485;
+  const bOrph = 0.455;
+  const p = 1 - bOrph;
+  const evHedgeAtParity = (1 - a - p) * q;
+  const evFlattenNow = (bOrph - a) * q;
+  assert.ok(
+    Math.abs(evHedgeAtParity - evFlattenNow) < 1e-9,
+    `parity must equalise: hedge ${evHedgeAtParity} vs flatten ${evFlattenNow}`,
+  );
+});
+
+// ── T3: dominance — a chosen hedge is never worse than flattening ───────────
+
+test("T3 dominance: any hedge action beats or ties flattening", () => {
+  const avgs = [0.3, 0.485, 0.7];
+  const bidOffsets = [-0.03, -0.01, 0.01];
+  let checked = 0;
+
+  for (const a of avgs) {
+    for (const off of bidOffsets) {
+      const bOrph = +(a + off).toFixed(4);
+      if (bOrph <= 0.01 || bOrph >= 0.99) continue;
+      for (let i = 0; i < 20; i++) {
+        const missAsk = +(0.3 + i * 0.03).toFixed(4);
+        if (missAsk <= 0.01 || missAsk >= 0.99) continue;
+        const d = decideHedge(
+          bugScenario({
+            orphan: { outcome: "YES", tokenId: YES_TOK, qty: 100, avgPrice: a, ageMs: 0 },
+            bookOrphan: book(
+              [{ price: bOrph, size: 5000 }],
+              [{ price: +(bOrph + 0.01).toFixed(4), size: 5000 }],
+            ),
+            bookMissing: book(
+              [{ price: +(missAsk - 0.01).toFixed(4), size: 5000 }],
+              [{ price: missAsk, size: 5000 }],
+            ),
+          }),
+        );
+        checked++;
+        if (d.action === "HEDGE_TAKER" || d.action === "HEDGE_RESTING") {
+          assert.ok(
+            d.ev.best >= d.ev.flatten - 1e-6,
+            `hedge EV ${d.ev.best} must not be worse than flatten ${d.ev.flatten} ` +
+              `(a=${a} bOrph=${bOrph} missAsk=${missAsk})`,
+          );
+        }
+      }
+    }
+  }
+  assert.ok(checked > 100, `expected a real grid, only checked ${checked}`);
+});
+
+// ── T4: the loss bound is self-enforcing ────────────────────────────────────
+
+test("T4 loss bound: backstop always; 4c budget whenever the stop has not fired", () => {
+  const STOP = 0.04;
+  for (const a of [0.3, 0.485, 0.7]) {
+    for (const off of [-0.05, -0.03, -0.01, 0.01]) {
+      const bOrph = +(a + off).toFixed(4);
+      if (bOrph <= 0.01 || bOrph >= 0.99) continue;
+      const d = decideHedge(
+        bugScenario({
+          orphan: { outcome: "YES", tokenId: YES_TOK, qty: 100, avgPrice: a, ageMs: 0 },
+          bookOrphan: book(
+            [{ price: bOrph, size: 5000 }],
+            [{ price: +(bOrph + 0.01).toFixed(4), size: 5000 }],
+          ),
+        }),
+      );
+      assert.ok(
+        d.maxSetCost <= 1 + DEFAULT_HEDGE_CONFIG.hardMaxSetLossPerShare + 1e-9,
+        `backstop breached: ${d.maxSetCost}`,
+      );
+      // While the engine is still holding (stop not hit), parity self-limits to 1.04.
+      if (bOrph > a - STOP) {
+        assert.ok(
+          d.maxSetCost <= 1 + STOP + 1e-9,
+          `stop budget breached: setCost ${d.maxSetCost} with bOrph ${bOrph}, a ${a}`,
+        );
+      }
+    }
+  }
+});
+
+// ── T5: EMERGENCY short-circuits, even when waiting looks great ─────────────
+
+test("T5 EMERGENCY: EV cannot argue the engine out of hedging", () => {
+  const d = decideHedge(
+    bugScenario({
+      // 15% of equity unhedged → EMERGENCY (threshold 10%).
+      inventory: { yesValueUsd: 1500, noValueUsd: 0, equityUsd: 10_000 },
+      // Make waiting look irresistible: no queue, heavy qualifying flow, fat pool.
+      bookMissing: book([{ price: 0.535, size: 0 }], [{ price: 0.545, size: 5000 }]),
+      trades: Array.from({ length: 40 }, (_, i) =>
+        print(NO_TOK, "SELL", 0.53, 200, i * 0.1),
+      ),
+      reward: { poolUsdPerDay: 5000, maxSpread: 0.035, minSize: 10, competingQMin: 1 },
+    }),
+  );
+  assert.equal(d.forced, true);
+  assert.ok(
+    ["HEDGE_TAKER", "REDUCE", "FLATTEN"].includes(d.action),
+    `expected an immediate action, got ${d.action}`,
+  );
+  assert.match(d.reason, /EMERGENCY/);
+});
+
+// ── T6: max_inventory_usdc hard breach (the resurrected dead column) ────────
+
+test("T6 hard cap: unhedged notional above max_inventory_usdc forces action", () => {
+  const d = decideHedge(
+    bugScenario({
+      // 2500 unhedged but tiny fraction of a huge equity → state stays NORMAL.
+      orphan: { outcome: "YES", tokenId: YES_TOK, qty: 5000, avgPrice: 0.5, ageMs: 0 },
+      inventory: { yesValueUsd: 2500, noValueUsd: 0, equityUsd: 10_000_000 },
+      cashUsd: 1_000_000,
+    }),
+    { maxInventoryUsd: 2000 },
+  );
+  assert.equal(d.inventory.state, "NORMAL", "fraction alone should not trip");
+  assert.equal(d.forced, true);
+  assert.match(d.reason, /max_inventory_usdc/);
+  assert.notEqual(d.action, "WAIT");
+});
+
+// ── T7: the wait ceiling ────────────────────────────────────────────────────
+
+test("T7 ceiling: past maxWaitMs the engine must act", () => {
+  const d = decideHedge(
+    bugScenario({
+      orphan: { outcome: "YES", tokenId: YES_TOK, qty: 100, avgPrice: 0.485, ageMs: 31_000 },
+      bookMissing: book([{ price: 0.535, size: 0 }], [{ price: 0.545, size: 5000 }]),
+      trades: Array.from({ length: 40 }, (_, i) =>
+        print(NO_TOK, "SELL", 0.53, 200, i * 0.1),
+      ),
+    }),
+  );
+  assert.equal(d.forced, true);
+  assert.match(d.reason, /wait ceiling/);
+  assert.notEqual(d.action, "WAIT");
+  assert.notEqual(d.action, "HEDGE_RESTING");
+});
+
+// ── T8: waiting wins when it genuinely should ───────────────────────────────
+
+test("T8 wait: zero queue + heavy flow + cheap rest beats crossing", () => {
+  const d = decideHedge(
+    bugScenario({
+      // Nothing ahead of us at the bid, and a torrent of qualifying SELL flow.
+      bookMissing: book([{ price: 0.51, size: 0 }], [{ price: 0.545, size: 5000 }]),
+      trades: Array.from({ length: 60 }, (_, i) =>
+        print(NO_TOK, "SELL", 0.5, 400, i * 0.05),
+      ),
+      reward: { poolUsdPerDay: 2000, maxSpread: 0.035, minSize: 10, competingQMin: 10 },
+    }),
+  );
+  assert.equal(d.action, "HEDGE_RESTING");
+  assert.equal(d.forced, false);
+  assert.ok(d.price! < 0.545, "resting price must undercut the ask");
+  assert.ok(
+    d.ev.wait > d.ev.taker,
+    `wait ${d.ev.wait} should beat taker ${d.ev.taker}`,
+  );
+});
+
+// ── T9: adverse drift kills the wait; silence does not ─────────────────────
+
+test("T9 drift: adverse tape flips wait→cross, empty tape does not penalise", () => {
+  const waitCase = bugScenario({
+    bookMissing: book([{ price: 0.51, size: 0 }], [{ price: 0.545, size: 5000 }]),
+    trades: Array.from({ length: 60 }, (_, i) => print(NO_TOK, "SELL", 0.5, 400, i * 0.05)),
+    reward: { poolUsdPerDay: 2000, maxSpread: 0.035, minSize: 10, competingQMin: 10 },
+  });
+  const baseline = decideHedge(waitCase);
+  assert.equal(baseline.action, "HEDGE_RESTING");
+  assert.equal(baseline.ev.adverseDriftPerShare, 0, "empty orphan tape ⇒ no drift charge");
+
+  // Same book, but the ORPHAN leg has been sliding for an hour.
+  const drifting = decideHedge({
+    ...waitCase,
+    trades: [
+      ...waitCase.trades,
+      print(YES_TOK, "SELL", 0.49, 10, 59),
+      print(YES_TOK, "SELL", 0.46, 10, 1),
+    ],
+  });
+  assert.ok(
+    drifting.ev.adverseDriftPerShare < 0,
+    `expected an adverse drift charge, got ${drifting.ev.adverseDriftPerShare}`,
+  );
+  assert.ok(
+    drifting.ev.wait <= baseline.ev.wait,
+    "adverse drift must not improve the wait branch",
+  );
+});
+
+// ── T10: depth-aware taker pricing ──────────────────────────────────────────
+
+test("T10 depth: taker uses VWAP, and a thin book is infeasible not phantom", () => {
+  assert.ok(Math.abs(vwapToFill([{ price: 0.5, size: 100 }], 100) - 0.5) < 1e-9);
+  const vw = vwapToFill(
+    [
+      { price: 0.545, size: 50 },
+      { price: 0.56, size: 100 },
+      { price: 0.6, size: 5000 },
+    ],
+    500,
+  );
+  // 50@0.545 + 100@0.56 + 350@0.60 = 27.25 + 56 + 210 = 293.25 → 0.5865
+  assert.ok(Math.abs(vw - 0.5865) < 1e-6, `expected VWAP 0.5865, got ${vw}`);
+  assert.ok(vw > 0.545, "must not price the whole clip at bestAsk");
+
+  // Too thin to complete → Infinity, never a fabricated fill.
+  assert.equal(vwapToFill([{ price: 0.5, size: 10 }], 500), Infinity);
+
+  const d = decideHedge(
+    bugScenario({
+      orphan: { outcome: "YES", tokenId: YES_TOK, qty: 500, avgPrice: 0.485, ageMs: 0 },
+      bookMissing: book([{ price: 0.535, size: 5000 }], [{ price: 0.545, size: 10 }]),
+    }),
+  );
+  assert.notEqual(d.action, "HEDGE_TAKER", "cannot cross a book that lacks the depth");
+});
+
+// ── T11: cash-short degrades to REDUCE ──────────────────────────────────────
+
+test("T11 cash-short: hedge what we can, flatten the remainder", () => {
+  const d = decideHedge(
+    bugScenario({
+      orphan: { outcome: "YES", tokenId: YES_TOK, qty: 100, avgPrice: 0.485, ageMs: 31_000 },
+      cashUsd: 20, // 100 sh @ 0.545 needs $54.50
+    }),
+  );
+  assert.equal(d.action, "REDUCE");
+  assert.ok(d.qty! > 0 && d.qty! < 100, `expected a partial remainder, got ${d.qty}`);
+  assert.match(d.reason, /cash covers only/);
+});
+
+// ── T12: flatten when the missing book is worse than the orphan book ───────
+
+test("T12 flatten: ask above parity ⇒ exit rather than overpay", () => {
+  const d = decideHedge(
+    bugScenario({
+      orphan: { outcome: "YES", tokenId: YES_TOK, qty: 100, avgPrice: 0.485, ageMs: 31_000 },
+      // parity = 1 - 0.455 = 0.545, but the NO ask is 0.60.
+      bookMissing: book([{ price: 0.59, size: 5000 }], [{ price: 0.6, size: 5000 }]),
+    }),
+  );
+  assert.equal(d.action, "FLATTEN");
+  assert.ok(d.ev.flatten >= d.ev.taker, "flatten must be the better certain branch here");
+});
+
+// ── T13: fullWithinTtl, not partial ─────────────────────────────────────────
+
+test("T13 partial fills do not justify waiting (a partial hedge is still an orphan)", () => {
+  // Deep queue relative to flow: the first share may be reached, the full clip is not.
+  const d = decideHedge(
+    bugScenario({
+      orphan: { outcome: "YES", tokenId: YES_TOK, qty: 400, avgPrice: 0.485, ageMs: 0 },
+      bookMissing: book([{ price: 0.535, size: 300 }], [{ price: 0.545, size: 5000 }]),
+      trades: [print(NO_TOK, "SELL", 0.53, 305, 0.5)],
+    }),
+  );
+  assert.ok(d.ev.pFill < 0.5, `full-fill probability should be low, got ${d.ev.pFill}`);
+});
+
+// ── T14: purity ─────────────────────────────────────────────────────────────
+
+test("T14 purity: identical frozen input ⇒ identical output", () => {
+  const input = bugScenario({
+    trades: [print(NO_TOK, "SELL", 0.53, 100, 1), print(YES_TOK, "SELL", 0.47, 40, 20)],
+    reward: { poolUsdPerDay: 1200, maxSpread: 0.035, minSize: 10, competingQMin: 25 },
+  });
+  const a = decideHedge(input);
+  const b = decideHedge(input);
+  assert.deepStrictEqual(a, b);
+});
+
+let failed = 0;
+for (const t of tests) {
+  try {
+    t.run();
+    console.log(`  ok  ${t.name}`);
+  } catch (e) {
+    failed++;
+    console.error(`  FAIL  ${t.name}\n        ${(e as Error).message}`);
+  }
+}
+console.log(`\n${tests.length - failed}/${tests.length} passed`);
+if (failed > 0) process.exit(1);

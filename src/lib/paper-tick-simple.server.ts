@@ -59,6 +59,11 @@ import {
   type RewardParams,
 } from "./reward-engine";
 import { apportionOrderReward, evaluateOrder } from "@/engine/master-decision";
+import {
+  DEFAULT_HEDGE_CONFIG,
+  decideHedge,
+  type HedgeDecision,
+} from "./hedge-decision";
 
 export type SimpleTickResult = {
   ok: true;
@@ -109,7 +114,14 @@ export type SimpleTickResult = {
 
 // ── Tunables (Delta-Neutral reward farming — client V2) ───────────────────
 const PAIR_NOTIONAL_PCT = 0.1; // 10% of free cash per pair (intentional — not 100%)
-const PAIR_NOTIONAL_MAX = 500; // hard cap per pair, $
+// Hard cap per pair, $. Our pro-rata reward share is ~linear in size whenever
+// competing liquidity dominates (share ≈ ourQ / competingQ; measured live at
+// ourQ 25 vs competing ~199,000 → share 1.27e-4). At $500/pair that share can
+// never reach Polymarket's $1.00/day minimum, so every day was forfeited.
+// The nearTouchDepth cap in buildDnQuotes still bounds size by real book
+// liquidity, so raising this lifts the ceiling without forcing oversized
+// orders into thin books.
+const PAIR_NOTIONAL_MAX = 1000;
 const MIN_QTY_PER_LEG = 5; // Polymarket min order size
 // TRUE never-lose ceiling: equal-qty YES+NO set cost must be STRICTLY < $1
 // so resolution always pays $1/set. This is the only path that "literally can't
@@ -194,7 +206,12 @@ const ORPHAN_STOP_LOSS = 0.04;
 //                       −$25.57 each — capped size bounds that to −$10). If a
 //                       market's reward min_size can't fit under the cap, the
 //                       market is skipped rather than the cap raised.
-const FARM_MIN_DEPTH_TICKS = 1;
+// Minimum ticks BELOW the band-target price that chooseQuoteDepth may pick.
+// 0 = the EV model decides freely. Previously 1, which forced every quote at
+// least one tick behind an anchor that was itself already pinned to the best
+// bid — compounding into orders that scored zero. chooseQuoteDepth still walks
+// deeper on its own whenever measured fill risk outweighs the reward.
+const FARM_MIN_DEPTH_TICKS = 0;
 const TREND_WINDOW_MS = 60 * 60_000;
 const TREND_MAX_DRIFT_FRAC = 0.75; // |drift| > 75% of the reward band = trending
 const ORPHAN_WORST_LOSS_PER_SHARE = ORPHAN_STOP_LOSS + 0.01; // stop + flatten slip
@@ -628,11 +645,12 @@ async function runSimplePaperTickLocked(
     exposure_limit?: number | null;
     daily_loss_limit?: number | null;
     order_cap?: number | null;
+    max_inventory_usdc?: number | null;
   };
   const { data: allPaper } = await sb
     .from("wallets")
     .select(
-      "id,balance_usdc,strategy_settings(engine_running,mode,exposure_limit,daily_loss_limit,order_cap)",
+      "id,balance_usdc,strategy_settings(engine_running,mode,exposure_limit,daily_loss_limit,order_cap,max_inventory_usdc)",
     )
     .eq("user_id", userId)
     .eq("paper_mode", true)
@@ -644,6 +662,8 @@ async function runSimplePaperTickLocked(
     exposureLimit: number;
     dailyLossLimit: number;
     orderCap: number;
+    /** ABSOLUTE $ cap on unhedged (orphan) notional — see hedge-decision.ts. */
+    maxInventoryUsd: number;
     halted: boolean;
   };
   const wallets: WalletCtx[] = [];
@@ -657,6 +677,7 @@ async function runSimplePaperTickLocked(
       exposureLimit: Number(row.exposure_limit ?? 5000),
       dailyLossLimit: Number(row.daily_loss_limit ?? 500),
       orderCap: Math.max(1, Number(row.order_cap ?? 200)),
+      maxInventoryUsd: Number(row.max_inventory_usdc ?? DEFAULT_HEDGE_CONFIG.maxInventoryUsd),
       halted: false,
     });
   }
@@ -793,11 +814,22 @@ async function runSimplePaperTickLocked(
     return q;
   };
 
-  // REWARDS-ONLY + min volume (prefer liquid pre-game style books, not dead mids).
+  // REWARDS-ONLY, ranked by pool size then volume.
+  //
+  // `volume_24h` is deliberately a RANKING term, not a filter. It is only ever
+  // written by the Gamma sync, which paginates the top ~300 markets by volume;
+  // the CLOB reward feed (`/sampling-markets`) carries no volume field at all,
+  // so every reward market Gamma did not cover is stuck at the column default
+  // of 0 forever. Gating on it discarded 2259 of 2315 reward-eligible mid-band
+  // markets — selecting for "markets Gamma happened to cover", not for liquid
+  // ones, and starving the engine down to 6 candidates out of 5060.
+  //
+  // Real quality filtering happens at entry in scoreMarket() (MIN_MARKET_SCORE
+  // plus the empty-band and $1/day-floor vetoes), which measures LIVE books and
+  // the LIVE trade tape — strictly better signals than a stale volume column.
   let { data: markets } = await filtered(rewardCols, true)
     .eq("rewards_enabled", true)
     .gt("rewards_daily_rate", 0)
-    .gte("volume_24h", 100)
     .order("rewards_daily_rate", { ascending: false, nullsFirst: false })
     .order("volume_24h", { ascending: false, nullsFirst: false })
     .limit(25);
@@ -826,10 +858,28 @@ async function runSimplePaperTickLocked(
   const marketRows: MarketRow[] = (markets ?? []) as unknown as MarketRow[];
   const marketById = new Map<string, MarketRow>(marketRows.map((m) => [m.id, m]));
 
-  // Ensure markets for open positions are loadable for re-hedge (may not be in reward top-N).
-  const openMarketIds = [...new Set((openPos ?? []).map((p) => String(p.market_id)))].filter(
-    (id) => !marketById.has(id),
-  );
+  // Ensure markets we are ALREADY EXPOSED TO are loadable, even when they have
+  // rotated out of the reward top-N.
+  //
+  // This must cover open ORDERS as well as open positions. Everything that
+  // reads `marketById` degrades silently on a miss:
+  //   • the Master Decision Engine substitutes band=MAKER_MAX_SPREAD and
+  //     pool=0, so a quote sitting far outside its real reward band looks
+  //     healthy and is never repriced or cancelled;
+  //   • reward accrual `continue`s, so the order earns nothing.
+  // Measured live: 34 of 37 resting orders had drifted outside their band and
+  // only 1 of 15 markets was accruing, purely because of this gap.
+  const { data: openOrderMarkets } = await sb
+    .from("orders")
+    .select("market_id")
+    .in("wallet_id", walletIds)
+    .eq("paper", true)
+    .in("status", ["Open", "PartiallyFilled"]);
+  const exposedIds = new Set<string>([
+    ...(openPos ?? []).map((p) => String(p.market_id)),
+    ...(openOrderMarkets ?? []).map((o) => String(o.market_id)),
+  ]);
+  const openMarketIds = [...exposedIds].filter((id) => !marketById.has(id));
   if (openMarketIds.length > 0) {
     const { data: extraMkts } = await sb
       .from("markets")
@@ -1030,6 +1080,17 @@ async function runSimplePaperTickLocked(
     if (stillOpen && book && o.token_id && !isHedgeOrder) {
       try {
         const mkt2 = marketById.get(o.market_id);
+        if (!mkt2) {
+          // Must not happen now that marketById covers every exposed market.
+          // Falling through would judge this order with a fabricated 0.06 band
+          // and a zero reward pool — i.e. it would never be repriced. Skip it
+          // loudly instead of silently mispricing it.
+          console.warn(
+            `[simple-tick] MASTER SKIP: market ${o.market_id.slice(0, 8)} not loaded — ` +
+              `cannot evaluate order ${o.id.slice(0, 8)} (band/pool unknown)`,
+          );
+          continue;
+        }
         const bandRaw = Number(mkt2?.rewards_max_spread ?? 0);
         const band = bandRaw > 0 ? bandRaw : MAKER_MAX_SPREAD;
         const minSz = Math.max(MIN_QTY_PER_LEG, Number(mkt2?.rewards_min_size ?? 0) || 0);
@@ -1325,14 +1386,108 @@ async function runSimplePaperTickLocked(
           repriceEveryMs: ADNRE_REPRICE_MS,
           aggressiveAfterMs: ADNRE_AGGRESSIVE_AFTER_MS,
         });
-        // 1) RE-HEDGE same tick while the completed set stays never-lose —
-        //    and after the ADNRE hedge timeout, at a BOUNDED premium (≤ $1.01
-        //    per set): converting open directional risk into a known ≤1¢/share
-        //    cost is the spec's "Aggressive Hedge", with the loss capped.
+
+        // ── HEDGE DECISION (pure — src/lib/hedge-decision.ts) ────────────────
+        // Chooses among the branches BELOW; it executes nothing itself. On any
+        // failure it stays null and every consumer falls back to prior behaviour,
+        // so this block can never take the tick down.
+        //
+        // It exists because the legacy ceiling (0.999 − avg − tick) priced the
+        // hedge BELOW the whole book whenever the market had moved — which is
+        // exactly when an orphan exists. See the module header for the parity
+        // derivation that replaces it.
+        let hedgeDecision: HedgeDecision | null = null;
+        try {
+          const oBook = await bookFor(orphan.token_id!);
+          const mBook = missingToken ? await bookFor(missingToken) : null;
+          const tickH = missingToken ? await getTickSize(missingToken) : 0;
+          if (oBook && mBook && tickH > 0) {
+            let invYes = 0;
+            let invNo = 0;
+            for (const p of pairMap.values()) {
+              if (p.yes) invYes += p.yes.quantity * Number(p.yes.avg_price ?? 0);
+              if (p.no) invNo += p.no.quantity * Number(p.no.avg_price ?? 0);
+            }
+            const walletCash = cash.get(walletId) ?? 0;
+            const maxSpreadH = Number(mkt?.rewards_max_spread ?? MAKER_MAX_SPREAD);
+            const minSizeH = Number(mkt?.rewards_min_size ?? MIN_QTY_PER_LEG);
+            const poolH = Number(mkt?.rewards_daily_rate ?? 0);
+            const hedgeTape = mkt?.condition_id ? await getRecentTrades(mkt.condition_id) : [];
+            hedgeDecision = decideHedge(
+              {
+                orphan: {
+                  outcome: (orphan.outcome ?? "YES") as "YES" | "NO",
+                  tokenId: orphan.token_id!,
+                  qty: orphan.quantity,
+                  avgPrice: Number(orphan.avg_price ?? 0),
+                  ageMs: orphanAgeMs,
+                },
+                bookOrphan: oBook,
+                bookMissing: mBook,
+                missingTokenId: missingToken!,
+                tick: tickH,
+                trades: hedgeTape,
+                inventory: {
+                  yesValueUsd: invYes,
+                  noValueUsd: invNo,
+                  equityUsd: walletCash + invYes + invNo,
+                },
+                cashUsd: walletCash,
+                reward:
+                  poolH > 0
+                    ? {
+                        poolUsdPerDay: poolH,
+                        maxSpread: maxSpreadH,
+                        minSize: minSizeH,
+                        competingQMin: competingQMin(oBook, mBook, {
+                          midYes: oBook.midpoint,
+                          maxSpread: maxSpreadH,
+                          minSize: minSizeH,
+                        }),
+                      }
+                    : undefined,
+              },
+              {
+                maxInventoryUsd:
+                  walletById.get(walletId)?.maxInventoryUsd ??
+                  DEFAULT_HEDGE_CONFIG.maxInventoryUsd,
+              },
+            );
+            console.log(
+              `[simple-tick] HEDGE DECISION ${hedgeDecision.action}` +
+                `${hedgeDecision.forced ? " (FORCED)" : ""} mkt=${marketId.slice(0, 8)} ` +
+                `${hedgeDecision.reason} | cap=$${hedgeDecision.maxHedgePrice.toFixed(3)} ` +
+                `(legacy $${(SET_NEVER_LOSE_MAX - Number(orphan.avg_price ?? 0) - tickH).toFixed(3)}) ` +
+                `setCost≤$${hedgeDecision.maxSetCost.toFixed(3)} | ` +
+                `evTaker=$${hedgeDecision.ev.taker.toFixed(2)} ` +
+                `evWait=$${hedgeDecision.ev.wait.toFixed(2)} ` +
+                `evFlat=$${hedgeDecision.ev.flatten.toFixed(2)} ` +
+                `pFill=${(hedgeDecision.ev.pFill * 100).toFixed(0)}%`,
+            );
+          }
+        } catch (e) {
+          console.warn(
+            "[simple-tick] hedge decision skipped (legacy fallback):",
+            (e as Error).message,
+          );
+        }
+        // 1) RE-HEDGE same tick. The ceiling is now the PARITY bound from
+        //    hedge-decision.ts: completing the set at or below `maxSetCost` is
+        //    provably no worse than flattening the orphan right now, which is an
+        //    exit this code already takes unconditionally at grace expiry. The
+        //    legacy never-lose ceiling remains the fallback if the decision
+        //    module was unavailable.
         const setCap =
-          adnrePhase === "AGGRESSIVE" ? 1 + ADNRE_MAX_OVERPAY : SET_NEVER_LOSE_MAX;
+          hedgeDecision?.maxSetCost ??
+          (adnrePhase === "AGGRESSIVE" ? 1 + ADNRE_MAX_OVERPAY : SET_NEVER_LOSE_MAX);
         let rehedged = false;
-        if (missingToken) {
+        // Do not cross when the decision says a resting hedge is the better EV.
+        const takerAllowedByDecision =
+          hedgeDecision == null ||
+          hedgeDecision.action === "HEDGE_TAKER" ||
+          hedgeDecision.action === "REDUCE" ||
+          hedgeDecision.action === "FLATTEN";
+        if (missingToken && takerAllowedByDecision) {
           const missBook = await bookFor(missingToken);
           if (missBook && missBook.bestAsk > 0 && missBook.bestAsk < 0.99) {
             const qty = orphan.quantity;
@@ -1416,12 +1571,23 @@ async function runSimplePaperTickLocked(
           const needQty = +(orphan.quantity - restingQty).toFixed(2);
           const missBook = await bookFor(missingToken);
           const tick = await getTickSize(missingToken);
-          // Cap: orphan.avg + hedgeLimit must stay strictly under the
-          // never-lose ceiling, or "healing" would lock a loss instead.
-          const cap = SET_NEVER_LOSE_MAX - Number(orphan.avg_price ?? 0) - tick;
+          // Cap: the PARITY ceiling (1 − orphanBestBid). The legacy ceiling was
+          // `0.999 − avg − tick`, which priced the hedge BELOW the entire book
+          // whenever the market had moved — i.e. exactly when an orphan exists —
+          // so it matched zero taker prints and never filled. Parity is the
+          // no-arbitrage identity between the two books: a hedge at or under it
+          // is never worse than flattening now. Legacy stays as the fallback.
+          const cap =
+            hedgeDecision?.maxHedgePrice ??
+            SET_NEVER_LOSE_MAX - Number(orphan.avg_price ?? 0) - tick;
           if (needQty >= 1) {
             if (missBook && missBook.bestBid > 0 && tick > 0) {
-              const target = floorToTick(Math.min(missBook.bestBid, cap), tick);
+              // Prefer the EV-chosen resting price; it may sit INSIDE the spread
+              // (ahead of the queue) rather than behind the whole book.
+              const target = floorToTick(
+                Math.min(hedgeDecision?.price ?? missBook.bestBid, cap),
+                tick,
+              );
               if (target >= tick && cap > 0) {
                 const p = await postRestingLeg(sb, {
                   walletId,
@@ -1523,16 +1689,26 @@ async function runSimplePaperTickLocked(
         }
         const bid = book.bestBid;
         const stopHit = bid <= Number(orphan.avg_price ?? 0) - ORPHAN_STOP_LOSS + 1e-9;
-        if (!stopHit && orphanAgeMs < ORPHAN_GRACE_MS) {
+        // The EV brain gets to end the wait early: FLATTEN when the missing book
+        // is worse than the orphan's own bid, REDUCE when cash cannot fund the
+        // whole hedge. Without this the orphan would sit for the legacy 45-minute
+        // grace even once waiting has been shown to be the losing branch.
+        const decisionExits =
+          hedgeDecision?.action === "FLATTEN" || hedgeDecision?.action === "REDUCE";
+        if (!stopHit && orphanAgeMs < ORPHAN_GRACE_MS && !decisionExits) {
           // Hedge is resting; give it the time the market actually needs.
           addHeld(walletId, marketId);
           result.held++;
           continue;
         }
 
-        // 4) FLATTEN — grace expired or stop hit. Realize the bounded loss.
+        // 4) FLATTEN — grace expired, stop hit, or the EV brain called it.
         const belowCost = bid + 1e-9 < Number(orphan.avg_price ?? 0);
-        const qty = orphan.quantity;
+        // REDUCE sells only the unhedgeable remainder; every other path sells out.
+        const qty =
+          hedgeDecision?.action === "REDUCE"
+            ? Math.min(orphan.quantity, hedgeDecision.qty ?? orphan.quantity)
+            : orphan.quantity;
         const r = await fillTakerLeg(sb, {
           walletId,
           marketId,
@@ -1545,22 +1721,39 @@ async function runSimplePaperTickLocked(
           tag: `flat-orphan-${(orphan.outcome ?? "YES").slice(0, 1)}-${marketId.slice(0, 8)}`,
         });
         if (r.ok) {
+          const partial = qty + 1e-9 < orphan.quantity;
           result.placed++;
           result.fills++;
           result.exits++;
           result.emergencyFlattens++;
           cash.set(walletId, (cash.get(walletId) ?? 0) + bid * qty);
-          if (pair.yes === orphan) delete pair.yes;
-          if (pair.no === orphan) delete pair.no;
+          if (partial) {
+            // REDUCE sold only part of the leg — the position still exists at a
+            // smaller size. Dropping it from the in-memory pair map here would
+            // hide the remaining exposure from the rest of this tick.
+            orphan.quantity = +(orphan.quantity - qty).toFixed(4);
+            addHeld(walletId, marketId);
+          } else {
+            if (pair.yes === orphan) delete pair.yes;
+            if (pair.no === orphan) delete pair.no;
+          }
           // A realized stop is the market PROVING it is hostile right now —
           // stay out long enough for conditions to genuinely change.
           marketDefenseCooldown.set(
             marketId,
             Date.now() + (stopHit ? STOP_LOSS_COOLDOWN_MS : DEFENSE_COOLDOWN_MS),
           );
+          const why = stopHit
+            ? "STOP-LOSS"
+            : partial
+              ? "EV REDUCE"
+              : hedgeDecision?.action === "FLATTEN"
+                ? "EV FLATTEN"
+                : "grace expired";
           console.log(
-            `[simple-tick] ORPHAN FLATTEN (${stopHit ? "STOP-LOSS" : "grace expired"}): ` +
-              `sold ${qty} ${orphan.outcome} @ $${bid.toFixed(3)} ` +
+            `[simple-tick] ORPHAN ${partial ? "REDUCE" : "FLATTEN"} (${why}): ` +
+              `sold ${qty}${partial ? `/${(qty + orphan.quantity).toFixed(2)}` : ""} ` +
+              `${orphan.outcome} @ $${bid.toFixed(3)} ` +
               `cost $${Number(orphan.avg_price).toFixed(3)}${belowCost ? " LOSS" : ""} ` +
               `ageMin=${Math.round(orphanAgeMs / 60000)}; market cooling ${
                 (stopHit ? STOP_LOSS_COOLDOWN_MS : DEFENSE_COOLDOWN_MS) / 60_000
@@ -2363,7 +2556,17 @@ async function runSimplePaperTickLocked(
       if (pr.yesSize < 1e-6 && pr.noSize < 1e-6) continue;
       if (!(pr.yesPrice > 0) && !(pr.noPrice > 0)) continue;
       const m = marketById.get(pr.marketId);
-      if (!m?.clob_token_id_yes || !m.clob_token_id_no) continue;
+      if (!m) {
+        // Orders resting in a market we failed to load earn NOTHING and say so
+        // nowhere — this was the reason only 1 of 15 quoted markets accrued.
+        console.warn(
+          `[simple-tick] REWARD SKIP: market ${pr.marketId.slice(0, 8)} not loaded — ` +
+            `wallet ${pr.walletId.slice(0, 8)} has resting size ` +
+            `YES ${pr.yesSize.toFixed(1)} / NO ${pr.noSize.toFixed(1)} earning nothing`,
+        );
+        continue;
+      }
+      if (!m.clob_token_id_yes || !m.clob_token_id_no) continue;
       const rate = Number(m.rewards_daily_rate ?? 0) || 0;
       if (rate <= 0) continue;
       const bookY = await bookFor(m.clob_token_id_yes);
