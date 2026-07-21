@@ -21,6 +21,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import {
+  ceilToTick,
   floorToTick,
   getLiveBook,
   getRecentTrades,
@@ -63,6 +64,7 @@ import {
   DEFAULT_HEDGE_CONFIG,
   decideHedge,
   decideSetExit,
+  decideOrphanExit,
   type HedgeDecision,
 } from "./hedge-decision";
 
@@ -204,6 +206,14 @@ const ORPHAN_GRACE_MS = 45 * 60_000; // give the resting hedge a real chance
 // Hard stop while waiting: if the orphan's bid falls this far below cost, the
 // trend is real — cap the loss immediately instead of riding it toward $0.
 const ORPHAN_STOP_LOSS = 0.04;
+// CIRCUIT BREAKER for the limit-sell exit. An orphan that cannot be hedged into
+// a set rests a MAKER SELL at ≥ cost (never crosses the spread, never realizes a
+// loss on fill). But a limit-sell at cost cannot fill if the market ran away, so
+// this is the width of loss we tolerate before converting to a certain, capped
+// market-flatten. Wider than ORPHAN_STOP_LOSS on purpose: the whole point is to
+// stop dumping on every 4c wiggle and give the maker exit / hedge time to work.
+// In fast/trending markets this should be tighter; it is the key risk knob.
+const ORPHAN_HARD_STOP = 0.1;
 
 // ── SURVIVAL RULES: "never lose" as entry arithmetic ────────────────────────
 // Every realized loss in the ledger is an orphan repair (a one-leg fill that
@@ -438,18 +448,19 @@ async function ensurePositionRow(
 // queue-at-placement FIFO tag).
 
 /** FILL a slice of a resting maker order: settle via RPC, advance filled/status. */
-async function fillRestingSlice(
+export async function fillRestingSlice(
   sb: SupabaseClient<Database>,
   order: OrderRow,
   sliceSize: number,
   vwap: number,
 ): Promise<{ ok: boolean; error?: string }> {
+  const side = order.side === "SELL" ? "SELL" : "BUY";
   const newFilled = +(Number(order.filled) + sliceSize).toFixed(4);
   const newStatus = newFilled + 1e-9 >= Number(order.size) ? "Filled" : "PartiallyFilled";
   const { error: rErr } = await sb.rpc("fill_trade_and_settle", {
     _order_id: order.id,
     _external_trade_id: `simple-${order.id}-${newFilled}`,
-    _side: "BUY",
+    _side: side,
     _price: vwap,
     _size: sliceSize,
     _fee_usdc: 0,
@@ -458,15 +469,19 @@ async function fillRestingSlice(
     _new_status: newStatus,
   });
   if (rErr) return { ok: false, error: rErr.message };
-  await ensurePositionRow(sb, {
-    walletId: order.wallet_id,
-    marketId: order.market_id,
-    tokenId: order.token_id!,
-    outcome: (order.outcome ?? "YES").toUpperCase() === "NO" ? "NO" : "YES",
-    qty: sliceSize,
-    price: vwap,
-    strategy: order.strategy ?? "delta_neutral",
-  });
+  // BUY adds inventory; SELL reduces it (fill_trade_and_settle already decrements
+  // the position row on a SELL, so we must NOT create one here).
+  if (side === "BUY") {
+    await ensurePositionRow(sb, {
+      walletId: order.wallet_id,
+      marketId: order.market_id,
+      tokenId: order.token_id!,
+      outcome: (order.outcome ?? "YES").toUpperCase() === "NO" ? "NO" : "YES",
+      qty: sliceSize,
+      price: vwap,
+      strategy: order.strategy ?? "delta_neutral",
+    });
+  }
   return { ok: true };
 }
 
@@ -563,7 +578,7 @@ async function fillTakerLeg(
  * (0.5 − yAvg)n + (0.5 − nAvg)n = (1 − buyPerSet)×n — so cash, PnL and the
  * ledger-audit identities all stay exact without any special-casing.
  */
-async function mergeCompleteSet(
+export async function mergeCompleteSet(
   sb: SupabaseClient<Database>,
   args: {
     walletId: string;
@@ -1128,36 +1143,55 @@ async function runSimplePaperTickLocked(
       // and a current-book barrier would fill us on ALL volume since placement.
       // Legacy orders without the tag fall back to the current book.
       const placedQueue = parseQueueTag(o.client_order_id);
+      const restSide = o.side === "SELL" ? "SELL" : "BUY";
       const sim = simulateMakerFillFromTrades({
-        side: "BUY",
+        side: restSide,
         limitPrice,
         tokenId: o.token_id,
         orderSize: Number(o.size),
         alreadyFilled: Number(o.filled),
         placedAtMs: new Date(o.created_at).getTime(),
         trades,
-        queueAhead: placedQueue ?? queueAheadOf(book, "BUY", limitPrice),
+        queueAhead: placedQueue ?? queueAheadOf(book, restSide, limitPrice),
       });
 
       if (sim.filledSize > 0) {
         const fillQty = Math.min(sim.filledSize, remaining);
-        const cost = fillQty * sim.price;
         const have = cash.get(o.wallet_id) ?? 0;
-        if (cost <= have + 1e-9) {
+        if (restSide === "SELL") {
+          // A resting SELL EXIT (orphan limit-sell): proceeds come IN, no cash gate.
           const r = await fillRestingSlice(sb, o, fillQty, sim.price);
           if (r.ok) {
-            cash.set(o.wallet_id, have - cost);
+            cash.set(o.wallet_id, have + fillQty * sim.price);
             result.makerFills++;
             result.fills++;
+            result.exits++;
             o.filled = +(Number(o.filled) + fillQty).toFixed(4);
-            addFilled(o.wallet_id, o.market_id);
             console.log(
-              `[simple-tick] MAKER FILL: ${fillQty} ${o.outcome} @ $${sim.price} (own limit) ` +
-                `— ${sim.prints} prints, ${sim.qualifyingVolume} sh traded into us, ` +
-                `order ${o.id.slice(0, 8)}`,
+              `[simple-tick] MAKER SELL FILL: ${fillQty} ${o.outcome} @ $${sim.price} (own limit) ` +
+                `— orphan exited at ≥ cost, no spread crossed, order ${o.id.slice(0, 8)}`,
             );
           } else {
-            console.warn("[simple-tick] maker fill settle failed:", r.error);
+            console.warn("[simple-tick] maker SELL settle failed:", r.error);
+          }
+        } else {
+          const cost = fillQty * sim.price;
+          if (cost <= have + 1e-9) {
+            const r = await fillRestingSlice(sb, o, fillQty, sim.price);
+            if (r.ok) {
+              cash.set(o.wallet_id, have - cost);
+              result.makerFills++;
+              result.fills++;
+              o.filled = +(Number(o.filled) + fillQty).toFixed(4);
+              addFilled(o.wallet_id, o.market_id);
+              console.log(
+                `[simple-tick] MAKER FILL: ${fillQty} ${o.outcome} @ $${sim.price} (own limit) ` +
+                  `— ${sim.prints} prints, ${sim.qualifyingVolume} sh traded into us, ` +
+                  `order ${o.id.slice(0, 8)}`,
+              );
+            } else {
+              console.warn("[simple-tick] maker fill settle failed:", r.error);
+            }
           }
         }
       }
@@ -1175,7 +1209,12 @@ async function runSimplePaperTickLocked(
     // "optimize" a hedge could strip an orphan's protection or reprice the
     // hedge above the cap, turning healing into a locked loss.
     const isHedgeOrder = (o.client_order_id ?? "").includes("hedge-");
-    if (stillOpen && book && o.token_id && !isHedgeOrder) {
+    // SELL orders are EXITS (orphan limit-sells), never reward-earning bids. The
+    // Master Engine's whole model — reward score, bid-queue value — is BUY-only,
+    // so it must not touch a resting SELL or it would reprice the exit to a wrong
+    // price and defeat the never-loss guarantee.
+    const isExitSell = o.side === "SELL";
+    if (stillOpen && book && o.token_id && !isHedgeOrder && !isExitSell) {
       try {
         const mkt2 = marketById.get(o.market_id);
         if (!mkt2) {
@@ -1793,27 +1832,97 @@ async function runSimplePaperTickLocked(
           continue;
         }
         const bid = book.bestBid;
-        const stopHit = bid <= Number(orphan.avg_price ?? 0) - ORPHAN_STOP_LOSS + 1e-9;
-        // The EV brain gets to end the wait early: FLATTEN when the missing book
-        // is worse than the orphan's own bid, REDUCE when cash cannot fund the
-        // whole hedge. Without this the orphan would sit for the legacy 45-minute
-        // grace even once waiting has been shown to be the losing branch.
-        const decisionExits =
-          hedgeDecision?.action === "FLATTEN" || hedgeDecision?.action === "REDUCE";
-        if (!stopHit && orphanAgeMs < ORPHAN_GRACE_MS && !decisionExits) {
-          // Hedge is resting; give it the time the market actually needs.
+        const costBasis = Number(orphan.avg_price ?? 0);
+
+        // Within the grace window the RESTING HEDGE (buy the missing leg → complete
+        // the set → merge for $1.00) is the primary never-loss path. Give it time
+        // unless the market has genuinely run away.
+        const runaway = bid <= costBasis - ORPHAN_HARD_STOP + 1e-9;
+        if (!runaway && orphanAgeMs < ORPHAN_GRACE_MS) {
           addHeld(walletId, marketId);
           result.held++;
           continue;
         }
 
-        // 4) FLATTEN — grace expired, stop hit, or the EV brain called it.
-        const belowCost = bid + 1e-9 < Number(orphan.avg_price ?? 0);
-        // REDUCE sells only the unhedgeable remainder; every other path sells out.
-        const qty =
-          hedgeDecision?.action === "REDUCE"
-            ? Math.min(orphan.quantity, hedgeDecision.qty ?? orphan.quantity)
-            : orphan.quantity;
+        // Past grace (or a runaway): the hedge did not complete. DO NOT dump the
+        // leg into the bid — that realizes the spread as a certain loss on every
+        // exit, which is exactly what was bleeding money. Instead:
+        //   • rest a MAKER SELL at ≥ cost (never crosses the spread, only fills at
+        //     break-even or better), OR
+        //   • market-flatten ONLY as a circuit breaker when the loss has already
+        //     run past ORPHAN_HARD_STOP.
+        const tickO = await getTickSize(orphan.token_id!);
+        const { data: existingSells } = await sb
+          .from("orders")
+          .select("id,size,filled")
+          .eq("wallet_id", walletId)
+          .eq("market_id", marketId)
+          .eq("paper", true)
+          .eq("side", "SELL")
+          .eq("token_id", orphan.token_id!)
+          .in("status", ["Open", "PartiallyFilled"]);
+        const restingSellQty = (existingSells ?? []).reduce(
+          (a, o) => a + Math.max(0, Number(o.size) - Number(o.filled)),
+          0,
+        );
+        const oe = decideOrphanExit({
+          costBasis,
+          bestBid: bid,
+          bestAsk: book.bestAsk,
+          tick: tickO,
+          hardStopUsd: ORPHAN_HARD_STOP,
+          restingSellExists: restingSellQty >= orphan.quantity - 1e-9,
+        });
+
+        if (oe.action === "HOLD_SELL") {
+          addHeld(walletId, marketId);
+          result.held++;
+          continue;
+        }
+
+        if (oe.action === "LIMIT_SELL") {
+          const need = +(orphan.quantity - restingSellQty).toFixed(2);
+          if (need >= 1) {
+            const target = ceilToTick(oe.price, tickO); // ceil: never round BELOW cost
+            const p = await postRestingLeg(sb, {
+              walletId,
+              marketId,
+              tokenId: orphan.token_id!,
+              outcome: (orphan.outcome ?? "YES") as "YES" | "NO",
+              side: "SELL",
+              price: target,
+              size: need,
+              tag: `limitexit-${(orphan.outcome ?? "YES").slice(0, 1)}-${marketId.slice(0, 8)}`,
+              queueAhead: queueAheadOf(book, "SELL", target),
+            });
+            if (p.ok) {
+              result.placed++;
+              console.log(
+                `[simple-tick] ORPHAN LIMIT-SELL: rest ${need} ${orphan.outcome} @ $${target.toFixed(3)} ` +
+                  `(≥ cost $${costBasis.toFixed(3)}) — ${oe.reason}`,
+              );
+            }
+          }
+          addHeld(walletId, marketId);
+          result.held++;
+          continue;
+        }
+
+        // oe.action === "MARKET_FLATTEN": circuit breaker. Cancel any resting
+        // limit-sell first so we do not sell the leg twice, then cap the loss.
+        if ((existingSells ?? []).length > 0) {
+          await sb
+            .from("orders")
+            .update({ status: "Cancelled" })
+            .eq("wallet_id", walletId)
+            .eq("market_id", marketId)
+            .eq("paper", true)
+            .eq("side", "SELL")
+            .eq("token_id", orphan.token_id!)
+            .in("status", ["Open", "PartiallyFilled"]);
+        }
+        const belowCost = bid + 1e-9 < costBasis;
+        const qty = orphan.quantity;
         const r = await fillTakerLeg(sb, {
           walletId,
           marketId,
@@ -1826,43 +1935,19 @@ async function runSimplePaperTickLocked(
           tag: `flat-orphan-${(orphan.outcome ?? "YES").slice(0, 1)}-${marketId.slice(0, 8)}`,
         });
         if (r.ok) {
-          const partial = qty + 1e-9 < orphan.quantity;
           result.placed++;
           result.fills++;
           result.exits++;
           result.emergencyFlattens++;
           cash.set(walletId, (cash.get(walletId) ?? 0) + bid * qty);
-          if (partial) {
-            // REDUCE sold only part of the leg — the position still exists at a
-            // smaller size. Dropping it from the in-memory pair map here would
-            // hide the remaining exposure from the rest of this tick.
-            orphan.quantity = +(orphan.quantity - qty).toFixed(4);
-            addHeld(walletId, marketId);
-          } else {
-            if (pair.yes === orphan) delete pair.yes;
-            if (pair.no === orphan) delete pair.no;
-          }
-          // A realized stop is the market PROVING it is hostile right now —
-          // stay out long enough for conditions to genuinely change.
-          marketDefenseCooldown.set(
-            marketId,
-            Date.now() + (stopHit ? STOP_LOSS_COOLDOWN_MS : DEFENSE_COOLDOWN_MS),
-          );
-          const why = stopHit
-            ? "STOP-LOSS"
-            : partial
-              ? "EV REDUCE"
-              : hedgeDecision?.action === "FLATTEN"
-                ? "EV FLATTEN"
-                : "grace expired";
+          if (pair.yes === orphan) delete pair.yes;
+          if (pair.no === orphan) delete pair.no;
+          // A realized hard-stop is the market PROVING it is hostile — stay out
+          // long enough for conditions to genuinely change.
+          marketDefenseCooldown.set(marketId, Date.now() + STOP_LOSS_COOLDOWN_MS);
           console.log(
-            `[simple-tick] ORPHAN ${partial ? "REDUCE" : "FLATTEN"} (${why}): ` +
-              `sold ${qty}${partial ? `/${(qty + orphan.quantity).toFixed(2)}` : ""} ` +
-              `${orphan.outcome} @ $${bid.toFixed(3)} ` +
-              `cost $${Number(orphan.avg_price).toFixed(3)}${belowCost ? " LOSS" : ""} ` +
-              `ageMin=${Math.round(orphanAgeMs / 60000)}; market cooling ${
-                (stopHit ? STOP_LOSS_COOLDOWN_MS : DEFENSE_COOLDOWN_MS) / 60_000
-              }min`,
+            `[simple-tick] ORPHAN CIRCUIT-BREAKER FLATTEN: sold ${qty} ${orphan.outcome} @ $${bid.toFixed(3)} ` +
+              `cost $${costBasis.toFixed(3)}${belowCost ? " LOSS" : ""} ageMin=${Math.round(orphanAgeMs / 60000)} — ${oe.reason}`,
           );
         } else {
           addHeld(walletId, marketId);
@@ -2001,6 +2086,18 @@ async function runSimplePaperTickLocked(
           addHeld(walletId, marketId);
           continue;
         }
+        // The hedge completed the set — any orphan limit-sell left resting on
+        // either leg from a prior tick must die, or it could later sell a leg the
+        // merge already consumed (double exit → phantom short).
+        await sb
+          .from("orders")
+          .update({ status: "Cancelled" })
+          .eq("wallet_id", walletId)
+          .eq("market_id", marketId)
+          .eq("paper", true)
+          .eq("side", "SELL")
+          .in("token_id", [pair.yes.token_id!, pair.no.token_id!])
+          .in("status", ["Open", "PartiallyFilled"]);
         const mg = await mergeCompleteSet(sb, {
           walletId,
           marketId,

@@ -159,6 +159,28 @@ test("TAPE: the QUEUE ahead of us eats the flow first", () => {
   assert.equal(r.filledSize, 0, "we are behind 500 shares — nothing reaches us");
 });
 
+// ── Resting SELL (the orphan limit-exit) — the mirror image of a resting BUY ──
+
+test("TAPE: a resting SELL is filled by BUY prints at or above its limit", () => {
+  const r = simulateMakerFillFromTrades({
+    side: "SELL", limitPrice: 0.32, tokenId: YES,
+    orderSize: 39, alreadyFilled: 0, placedAtMs: T0, queueAhead: 0,
+    trades: [print("BUY", 0.32, 20), print("BUY", 0.34, 30)],
+  });
+  assert.equal(r.qualifyingVolume, 50);
+  assert.equal(r.filledSize, 39, "the whole orphan leg exits at its own limit");
+  assert.equal(r.price, 0.32, "maker SELL fills at its OWN limit — never below");
+});
+
+test("TAPE: BUY prints BELOW our SELL limit do not fill us (never sell under cost)", () => {
+  const r = simulateMakerFillFromTrades({
+    side: "SELL", limitPrice: 0.32, tokenId: YES,
+    orderSize: 39, alreadyFilled: 0, placedAtMs: T0, queueAhead: 0,
+    trades: [print("BUY", 0.30, 500), print("BUY", 0.28, 500)],
+  });
+  assert.equal(r.filledSize, 0, "market never lifted to our cost — the exit rests, no loss");
+});
+
 test("TAPE: we fill only the flow that SURVIVES the queue", () => {
   const r = simulateMakerFillFromTrades({
     side: "BUY", limitPrice: 0.55, tokenId: YES,

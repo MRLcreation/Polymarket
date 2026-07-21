@@ -8,6 +8,7 @@ import { strict as assert } from "node:assert";
 import {
   decideHedge,
   decideSetExit,
+  decideOrphanExit,
   vwapToFill,
   DEFAULT_HEDGE_CONFIG,
   SET_REDEEM_VALUE,
@@ -475,6 +476,85 @@ test("S7 buyPerSet never changes which exit is best (it is sunk)", () => {
     ["MERGE", "MERGE", "MERGE", "MERGE", "MERGE"],
     "cost is sunk — it must not affect the exit choice",
   );
+});
+
+// ── Orphan exit: limit-sell instead of market-dump ──────────────────────────
+
+test("O1 the Wellington case: a 4c adverse move rests a limit-sell, not a dump", () => {
+  // BUY NO 39 @ 0.320; bid fell to 0.280 (the old 4c stop dumped it for -$1.57).
+  const d = decideOrphanExit({
+    costBasis: 0.32,
+    bestBid: 0.28,
+    bestAsk: 0.3,
+    tick: 0.01,
+    hardStopUsd: 0.1,
+    restingSellExists: false,
+  });
+  assert.equal(d.action, "LIMIT_SELL", `expected LIMIT_SELL, got ${d.action}`);
+  assert.ok(d.price >= 0.32 - 1e-9, `limit-sell must be at/above cost, got ${d.price}`);
+});
+
+test("O2 an already-resting limit-sell is held, never re-dumped", () => {
+  const d = decideOrphanExit({
+    costBasis: 0.32,
+    bestBid: 0.28,
+    bestAsk: 0.3,
+    tick: 0.01,
+    hardStopUsd: 0.1,
+    restingSellExists: true,
+  });
+  assert.equal(d.action, "HOLD_SELL");
+});
+
+test("O3 circuit breaker: a runaway past the hard stop is capped", () => {
+  // Bid 0.20 is 0.12 below cost 0.32, past the 0.10 hard stop.
+  const d = decideOrphanExit({
+    costBasis: 0.32,
+    bestBid: 0.2,
+    bestAsk: 0.22,
+    tick: 0.01,
+    hardStopUsd: 0.1,
+    restingSellExists: false,
+  });
+  assert.equal(d.action, "MARKET_FLATTEN");
+  assert.equal(d.price, 0.2, "flatten at the bid to cap");
+});
+
+test("O4 limit-sell never realizes a loss (property over a grid)", () => {
+  for (const cost of [0.2, 0.32, 0.5, 0.7]) {
+    for (const bidOff of [-0.09, -0.05, -0.01, 0.02]) {
+      const bid = +(cost + bidOff).toFixed(4);
+      if (bid <= 0.01 || bid >= 0.99) continue;
+      const d = decideOrphanExit({
+        costBasis: cost,
+        bestBid: bid,
+        bestAsk: +(bid + 0.02).toFixed(4),
+        tick: 0.01,
+        hardStopUsd: 0.1,
+        restingSellExists: false,
+      });
+      if (d.action === "LIMIT_SELL" || d.action === "HOLD_SELL") {
+        assert.ok(
+          d.price >= cost - 1e-9,
+          `limit-sell priced BELOW cost (${d.price} < ${cost}) — would lock a loss`,
+        );
+      }
+    }
+  }
+});
+
+test("O5 ask above cost is captured as free profit", () => {
+  // Market rallied: ask 0.36 > cost 0.32. Rest the sell at the ask, not at cost.
+  const d = decideOrphanExit({
+    costBasis: 0.32,
+    bestBid: 0.35,
+    bestAsk: 0.36,
+    tick: 0.01,
+    hardStopUsd: 0.1,
+    restingSellExists: false,
+  });
+  assert.equal(d.action, "LIMIT_SELL");
+  assert.ok(d.price >= 0.36 - 1e-9, `should rest at the ask for profit, got ${d.price}`);
 });
 
 let failed = 0;

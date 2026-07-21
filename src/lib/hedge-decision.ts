@@ -109,6 +109,80 @@ export function decideSetExit(opts: {
   };
 }
 
+// ── Orphan exit: limit-sell, not market-dump ────────────────────────────────
+
+export type OrphanExit = "LIMIT_SELL" | "HOLD_SELL" | "MARKET_FLATTEN";
+
+/**
+ * Decide HOW to exit a lone orphan leg when the hedge-into-a-set path has not
+ * completed it.
+ *
+ * A market-sell at the bid realizes the spread as a certain loss on every exit —
+ * that is what was dumping money right after each fill. Instead:
+ *
+ *   LIMIT_SELL      rest a MAKER sell at max(cost, ask). It crosses no spread and
+ *                   can only fill at or above cost, so it NEVER realizes a loss.
+ *   HOLD_SELL       such a sell is already resting — wait for it (or for the
+ *                   parallel hedge to complete the set and merge for $1.00).
+ *   MARKET_FLATTEN  LAST RESORT ONLY. The bid has fallen a hard-stop distance
+ *                   below cost — the orphan is a runaway. Cap the loss now rather
+ *                   than let a directional position ride toward zero.
+ *
+ * The irreducible tradeoff, stated honestly: a limit-sell at cost cannot
+ * guarantee BOTH "never sell at a loss" AND "bounded loss". If the market runs
+ * and never comes back, the limit never fills. `hardStopUsd` is the width of the
+ * loss we are willing to eat before the circuit breaker converts the position to
+ * a certain, capped loss. Wider = fewer realized losses but larger tails; this is
+ * the knob, and in fast/trending markets it should be tighter.
+ */
+export function decideOrphanExit(opts: {
+  costBasis: number;
+  bestBid: number;
+  bestAsk: number;
+  tick: number;
+  /** Circuit-breaker distance below cost. Beyond it, cap the loss with a market sell. */
+  hardStopUsd: number;
+  /** True when a maker SELL for this orphan is already resting on the book. */
+  restingSellExists: boolean;
+}): { action: OrphanExit; price: number; reason: string } {
+  const { costBasis, bestBid, bestAsk, tick, hardStopUsd, restingSellExists } = opts;
+
+  // Runaway: the position has moved a hard-stop distance against us. A limit-sell
+  // at cost will not fill here (the market left it behind), so holding only risks
+  // more. Cap the loss.
+  if (bestBid > 0 && bestBid <= costBasis - hardStopUsd + 1e-9) {
+    return {
+      action: "MARKET_FLATTEN",
+      price: bestBid,
+      reason:
+        `runaway: bid $${bestBid.toFixed(3)} is ≥$${hardStopUsd.toFixed(2)} below cost ` +
+        `$${costBasis.toFixed(3)} — cap the loss (circuit breaker)`,
+    };
+  }
+
+  // Otherwise rest a maker SELL that never realizes a loss: at cost, or at the ask
+  // if the ask is already above cost (free money). Must be a valid resting ask
+  // (strictly above the current bid).
+  const floorAsk = bestAsk > 0 ? bestAsk : costBasis;
+  let sellPrice = Math.max(costBasis, floorAsk);
+  if (sellPrice <= bestBid) sellPrice = bestBid + tick;
+
+  if (restingSellExists) {
+    return {
+      action: "HOLD_SELL",
+      price: sellPrice,
+      reason: `limit-sell already resting ≥ cost $${costBasis.toFixed(3)} — wait (no loss taken)`,
+    };
+  }
+  return {
+    action: "LIMIT_SELL",
+    price: sellPrice,
+    reason:
+      `rest maker SELL @ $${sellPrice.toFixed(3)} (≥ cost $${costBasis.toFixed(3)}) — ` +
+      `never crosses the spread, only fills at break-even or better`,
+  };
+}
+
 export type HedgeConfig = {
   /** Hard ceiling on deliberation. Past this the engine MUST act. */
   maxWaitMs: number;

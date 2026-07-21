@@ -22,16 +22,21 @@ export async function postRestingLeg(
     size: number;
     tag: string;
     queueAhead?: number;
+    /** Maker side. Defaults to BUY (entry/hedge quotes). A resting SELL is a
+     *  maker EXIT: it lets an orphan leg leave at ≥ cost without crossing the
+     *  spread, instead of a taker dump at the bid. */
+    side?: "BUY" | "SELL";
   },
 ): Promise<{ ok: boolean; id?: string; error?: string }> {
   const { walletId, marketId, tokenId, outcome, price, size, tag, queueAhead } = args;
+  const side = args.side ?? "BUY";
   const qaTag = queueAhead != null ? `-${encodeQueueTag(queueAhead)}` : "";
   const { data: order, error: oErr } = await sb
     .from("orders")
     .insert({
       wallet_id: walletId,
       market_id: marketId,
-      side: "BUY",
+      side,
       price,
       size,
       filled: 0,
