@@ -2465,8 +2465,7 @@ async function runSimplePaperTickLocked(
       // Score the market BEFORE quoting it. Two hard vetoes (empty reward band
       // on a paying pool; honest estimate under the $1/day floor) plus a quality
       // threshold. See quote-strategy.ts for why each veto exists.
-      const plannedNotional =
-        Math.min(available * PAIR_NOTIONAL_PCT, PAIR_NOTIONAL_MAX, available) * tox.sizeMult;
+      const plannedNotional = Math.min(available * PAIR_NOTIONAL_PCT, PAIR_NOTIONAL_MAX, available);
       const tape = m.condition_id ? await getRecentTrades(m.condition_id) : [];
       const mq = scoreMarket({
         poolUsdPerDay: Number(m.rewards_daily_rate ?? 0) || 0,
@@ -2505,8 +2504,7 @@ async function runSimplePaperTickLocked(
       // when bidYes + bidNo < $1.00 → the set is bought for < $1 so it can sell at
       // ≥ cost later (never lose). MAKER order: it rests until the market trades
       // into it (filled in Phase 0 RECONCILE), it is NOT instant.
-      const perSideNotional =
-        Math.min(available * PAIR_NOTIONAL_PCT, PAIR_NOTIONAL_MAX, available) * tox.sizeMult;
+      const perSideNotional = Math.min(available * PAIR_NOTIONAL_PCT, PAIR_NOTIONAL_MAX, available);
       const quotes = buildDnQuotes({
         yesTokenId: m.clob_token_id_yes,
         noTokenId: m.clob_token_id_no,
@@ -2616,12 +2614,19 @@ async function runSimplePaperTickLocked(
       }
 
       // ── SINGLE-EVENT CAP: bound the worst orphan stop in dollars ──────────
-      const surviveCap = Math.floor(MAX_SINGLE_EVENT_LOSS_USD / ORPHAN_WORST_LOSS_PER_SHARE);
+      // Toxicity-scaled: the max single-event LOSS budget shrinks on riskier
+      // markets (green $10 → yellow $5 → red $1.50), so a red market caps at
+      // ~30 shares REGARDLESS of book depth — this is where the size multiplier
+      // reliably bites (scaling notional alone gets absorbed by this cap on deep
+      // books). A market whose reward min_size can't fit the tighter cap is then
+      // skipped, which for a red market is the correct outcome.
+      const eventLossBudget = MAX_SINGLE_EVENT_LOSS_USD * tox.sizeMult;
+      const surviveCap = Math.floor(eventLossBudget / ORPHAN_WORST_LOSS_PER_SHARE);
       if (surviveCap < minSize) {
-        // Reward eligibility demands more size than the loss cap allows.
+        // Reward eligibility demands more size than the (tier-scaled) loss cap allows.
         console.log(
-          `[simple-tick] SIZE CAP skip "${(m.name ?? "").slice(0, 36)}" — ` +
-            `min_size ${minSize} sh > cap ${surviveCap} sh (worst stop > $${MAX_SINGLE_EVENT_LOSS_USD})`,
+          `[simple-tick] SIZE CAP skip "${(m.name ?? "").slice(0, 36)}" (${tox.tier}) — ` +
+            `min_size ${minSize} sh > cap ${surviveCap} sh (worst stop > $${eventLossBudget.toFixed(2)})`,
         );
         result.skipped++;
         continue;
