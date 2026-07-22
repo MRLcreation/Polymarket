@@ -55,23 +55,32 @@ export const TOXICITY_TIERS: Record<ToxicityTier, { bandTargetFrac: number; size
 // "vs" rule so a long-horizon "Trump vs Biden" is not mistaken for a live match.
 type Rule = { tier: ToxicityTier; test: RegExp; reason: string };
 const RULES: Rule[] = [
-  // Green override: slow, long-horizon questions even if they contain "vs".
-  { tier: "green", test: /\b(election|president|senate|governor|nominee|nomination|congress|parliament|prime minister|referendum)\b/i, reason: "politics / long-horizon" },
+  // Green override: slow, long-horizon questions even if they contain "vs"/"x"
+  // (a "Trump vs Biden" election is not a live match). Checked FIRST.
+  { tier: "green", test: /\b(election|president|senate|governor|nominee|nomination|congress|parliament|prime minister|referendum|recession|gdp|inflation|fed|rate cut|approval rating)\b/i, reason: "politics / macro / long-horizon" },
 
-  // Red: hourly / very-short crypto up-or-down.
-  { tier: "red", test: /\bup or down\b|\bnext hour\b|\bhourly\b|\bin the next \d+ ?(min|hour)/i, reason: "hourly up/down (event-driven, fast)" },
+  // Red: hourly / very-short "up or down" style markets.
+  { tier: "red", test: /\bup or down\b|\bnext hour\b|\bhourly\b|\bin the next \d+ ?(min|hour)|\bopens? (up|down)\b/i, reason: "hourly up/down (event-driven, fast)" },
 
   // Red: named esports titles — live, fast, informed flow.
   { tier: "red", test: /\b(dota|lol|league of legends|counter-?strike|cs ?2|cs:?go|valorant|overwatch|rocket league|starcraft|mobile legends)\b/i, reason: "live esports" },
 
-  // Red: head-to-head match markets (X vs Y, "- Game N", map/set winners).
-  { tier: "red", test: /\bvs\.?\b|\bgame \d+\b|\b(map|set|round) \d+\b/i, reason: "live head-to-head match" },
+  // Red: head-to-head markets — "X vs Y", "X x Y" (Polymarket matchup naming,
+  // e.g. "Israel x Iran"), "- Game/Map/Set/Round N".
+  { tier: "red", test: /\bvs\.?\b|\b[A-Za-z]{2,} x [A-Za-z]{2,}\b|\bgame \d+\b|\b(map|set|round) \d+\b/i, reason: "head-to-head / live match" },
+
+  // Red: fast-moving geopolitical / conflict news — headlines move price faster
+  // than a maker can react (this is what bled on "Israel x Iran ceasefire").
+  { tier: "red", test: /\bceasefire\b|\bwar\b|\bstrike\b|airstrike|\battack\b|\binvasion\b|\binvade\b|\bmissile\b|\bnuclear\b|\bsanction|\bconflict\b|\bhostage|\btroops\b|\bmilitary\b|\btariff/i, reason: "geopolitical / conflict news" },
+
+  // Red: live sports events / outcomes (fast resolution, informed flow).
+  { tier: "red", test: /\btour de france\b|\bgrand prix\b|\bmargin of victory\b|\bworld cup\b|\bsuper bowl\b|\bplayoff|\b(nba|nfl|ufc|nhl|mlb|epl)\b|\bmatch\b|\bgrand slam\b/i, reason: "live sports event / outcome" },
 
   // Yellow: player news / props — react to lineups & in-game events.
   { tier: "yellow", test: /\bwill .+\b(play|start|score|win|reach|hit|record)\b/i, reason: "player news / prop" },
 
-  // Yellow: daily (not hourly) crypto direction.
-  { tier: "yellow", test: /\b(bitcoin|btc|ethereum|eth|solana|sol|crypto)\b.*\b(up|down|above|below|reach|hit)\b/i, reason: "daily crypto direction" },
+  // Yellow: daily (not hourly) crypto/commodity direction & thresholds.
+  { tier: "yellow", test: /\b(bitcoin|btc|ethereum|eth|solana|sol|crypto|crude oil|wti|gold|oil)\b.*\b(up|down|above|below|reach|hit)\b/i, reason: "daily crypto/commodity direction" },
 ];
 
 /**

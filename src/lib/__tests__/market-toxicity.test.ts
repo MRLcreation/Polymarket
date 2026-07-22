@@ -35,6 +35,25 @@ test("bare 'X vs Y' head-to-head → red", () => {
   assert.equal(tierOf("Lakers vs Celtics"), "red");
 });
 
+// ── Red: the blind spots that bled at GREEN size (now caught) ───────────────
+
+test("Israel x Iran ceasefire → red (was green, bled −$32)", () => {
+  // Caught two ways: the "X x Y" head-to-head naming AND the geopolitical rule.
+  assert.equal(tierOf("Israel x Iran ceasefire continues through July 31?"), "red");
+});
+
+test("Tour de France margin of victory → red (was green, bled −$8.4)", () => {
+  assert.equal(tierOf("Will the margin of victory at the end of the 2026 Tour De France be >7 minutes?"), "red");
+});
+
+test("SPX Opens Up or Down → red", () => {
+  assert.equal(tierOf("S&P 500 (SPX) Opens Up or Down on July 22?"), "red");
+});
+
+test("generic war/conflict news → red", () => {
+  assert.equal(tierOf("Will there be a ceasefire in Gaza by August?"), "red");
+});
+
 // ── Yellow: player news / props, daily crypto ──────────────────────────────
 
 test("player-news 'Will LeBron play' → yellow", () => {
