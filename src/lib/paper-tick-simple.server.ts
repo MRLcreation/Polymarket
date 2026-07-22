@@ -24,10 +24,14 @@ import {
   ceilToTick,
   floorToTick,
   getLiveBook,
+  getLiveMidpoint,
   getRecentTrades,
   getTickSize,
+  getVolatility,
   type LiveBook,
 } from "./market-data.server";
+import { recordFillMarkout, samplePendingMarkouts } from "./markout.server";
+import { flowFeatures, adverseTrendScore } from "./sweep-vs-trend";
 import { buildDnQuotes } from "./dn-strategy";
 import {
   parseQueueTag,
@@ -730,6 +734,15 @@ async function runSimplePaperTickLocked(
     riskRetreats: 0,
   };
 
+  // ── TELEMETRY: resample matured post-fill markouts (never throws) ─────────
+  // Add-only measurement of realized adverse selection. Independent of every
+  // trading decision below — if the table/migration is absent it logs and
+  // continues. See src/lib/markout.ts.
+  await samplePendingMarkouts(sb, async (tokenId) => {
+    const m = await getLiveMidpoint(tokenId);
+    return m.ok ? m.data : null;
+  });
+
   // ── Refresh the markets table from Polymarket (CRITICAL) ──────────────────
   // Keeps clob_token_id_* fresh so live-book lookups resolve. Debounced to one
   // real fetch / 5 min internally. Needs the Supabase service key to write.
@@ -1184,6 +1197,30 @@ async function runSimplePaperTickLocked(
               result.fills++;
               o.filled = +(Number(o.filled) + fillQty).toFixed(4);
               addFilled(o.wallet_id, o.market_id);
+              // TELEMETRY: record this entry's markout reference + the flow
+              // features into the fill (sweep-vs-trend, SHADOW mode — logged, not
+              // yet acted on). Fire-and-forget; recordFillMarkout swallows all
+              // errors so it can never break a fill.
+              const flow = flowFeatures(trades, o.token_id!, { nowMs: now0 });
+              await recordFillMarkout(sb, {
+                walletId: o.wallet_id,
+                marketId: o.market_id,
+                tokenId: o.token_id!,
+                outcome: (o.outcome ?? "YES").toUpperCase() === "NO" ? "NO" : "YES",
+                side: "BUY",
+                paper: true,
+                fillPrice: sim.price,
+                fillSize: fillQty,
+                midAtFill: book.midpoint,
+                spreadAtFill: book.spread,
+                sigmaAtFill: getVolatility(o.token_id!),
+                bidAtFill: book.bestBid,
+                askAtFill: book.bestAsk,
+                flowPersistence: flow.persistence,
+                flowAcceleration: flow.acceleration,
+                flowDrift: flow.drift,
+                adverseTrendScore: adverseTrendScore(flow, "BUY"),
+              });
               console.log(
                 `[simple-tick] MAKER FILL: ${fillQty} ${o.outcome} @ $${sim.price} (own limit) ` +
                   `— ${sim.prints} prints, ${sim.qualifyingVolume} sh traded into us, ` +
