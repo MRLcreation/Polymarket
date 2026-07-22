@@ -183,6 +183,23 @@ export type MarketScore = {
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 
+/** Order-book one-sidedness ∈ [−1, 1]: (bidDepth − askDepth)/(bidDepth + askDepth).
+ *  Negative = ask-heavy (sellers stacked; our BUY bid is run over as price falls);
+ *  positive = bid-heavy (buyers stacked; the other leg's bid is run over as price
+ *  rises). Either extreme is the "one leg fills, the other never does" trap.
+ *  Mirrors engine/market/analyzers.ts so the LIVE path uses the same measure. */
+export function bookDepthImbalance(book: LiveBook): number {
+  const bid = book.bids.reduce((a, l) => a + l.size, 0);
+  const ask = book.asks.reduce((a, l) => a + l.size, 0);
+  return bid + ask > 0 ? (bid - ask) / (bid + ask) : 0;
+}
+
+/** A book more one-sided than this (in EITHER direction) is refused at entry.
+ *  0.6 vetoes only strongly skewed books — e.g. the −0.74 Israel×Iran ceasefire
+ *  book whose thin bids + wall of asks forced a $1.065 hedge completion — while
+ *  leaving ordinary two-sided markets untouched. */
+export const MAX_BOOK_IMBALANCE = 0.6;
+
 export function scoreMarket(input: MarketScoreInput): MarketScore {
   const now = input.nowMs ?? Date.now();
   const zero = (veto: string): MarketScore => ({
@@ -202,6 +219,24 @@ export function scoreMarket(input: MarketScoreInput): MarketScore {
     adjustedMidpoint(input.bookYes.bids, input.bookYes.asks, input.minSize) ??
     input.bookYes.midpoint;
   if (!(mid > 0 && mid < 1)) return zero("degenerate book");
+
+  // VETO: a heavily ONE-SIDED book. When one side's resting depth dwarfs the
+  // other, price is about to run that way — a delta-neutral pair then fills only
+  // the losing (falling) leg while the other never completes under $1, forcing an
+  // expensive hedge or below-cost flatten. This is the exact microstructure that
+  // produced the $1.065 Israel×Iran ceasefire completion (bids ~980 vs asks
+  // ~6,660 sh ⇒ imbalance −0.74). Refuse it here rather than pay for it later.
+  // Both legs' books are checked; complementary tokens mirror, but a stale
+  // snapshot may not, so we take the worse of the two.
+  const imbYes = bookDepthImbalance(input.bookYes);
+  const imbNo = bookDepthImbalance(input.bookNo);
+  const worstImb = Math.abs(imbYes) >= Math.abs(imbNo) ? imbYes : imbNo;
+  if (Math.abs(worstImb) > MAX_BOOK_IMBALANCE) {
+    return zero(
+      `ONE-SIDED BOOK (imbalance ${worstImb.toFixed(2)}, |·| > ${MAX_BOOK_IMBALANCE}) — ` +
+        `price about to run; a DN pair fills only the losing leg`,
+    );
+  }
 
   const params: RewardParams = { midYes: mid, maxSpread: input.maxSpread, minSize: input.minSize };
   const competing = competingQMin(input.bookYes, input.bookNo, params);

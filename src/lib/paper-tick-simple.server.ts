@@ -1627,6 +1627,14 @@ async function runSimplePaperTickLocked(
                 maxInventoryUsd:
                   walletById.get(walletId)?.maxInventoryUsd ??
                   DEFAULT_HEDGE_CONFIG.maxInventoryUsd,
+                // HARD RULE (user requirement): NEVER complete a set above $1.00.
+                // The gap backstop is what let a hedge push the set to $1.04–$1.10;
+                // zero it, so maxSetCost = avg + (1 − avg) = $1.00 exactly. If the
+                // missing leg can't be bought cheaply enough to keep the set ≤ $1,
+                // the hedge is REFUSED — the orphan then falls to decideOrphanExit
+                // (rest a maker SELL at ≥ cost; flatten only on a runaway stop),
+                // never a completion above par.
+                hardMaxSetLossPerShare: 0,
               },
             );
             console.log(

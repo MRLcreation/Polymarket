@@ -557,6 +557,26 @@ test("O5 ask above cost is captured as free profit", () => {
   assert.ok(d.price >= 0.36 - 1e-9, `should rest at the ask for profit, got ${d.price}`);
 });
 
+// ── HARD RULE: never complete a set above $1.00 (user requirement) ──────────
+
+test("hardMaxSetLossPerShare 0 ⇒ set NEVER completes above $1.00", () => {
+  // Adverse move: YES filled at 0.485, the NO ask has run to 0.545. With the
+  // default gap backstop the hedge would complete at 0.485 + 0.545 = $1.03. The
+  // user's hard rule zeroes the backstop, so the ceiling collapses to 1 − avg
+  // and the set can never exceed par.
+  const dflt = decideHedge(bugScenario()); // default hardMax 0.10
+  assert.ok(dflt.maxSetCost > 1.0, `default allows > $1 (${dflt.maxSetCost}) — the thing we forbid`);
+
+  const d = decideHedge(bugScenario(), { hardMaxSetLossPerShare: 0 });
+  assert.ok(d.maxSetCost <= 1.0 + 1e-9, `set cost must stay ≤ $1.00, got ${d.maxSetCost}`);
+  assert.ok(d.maxHedgePrice <= 1 - 0.485 + 1e-9, "hedge ceiling capped at 1 − avg");
+  // Any completion it DOES choose must keep the set ≤ $1 — otherwise it refuses
+  // and the orphan falls to its own exit (never a purchase above par).
+  if (d.action === "HEDGE_TAKER" || d.action === "HEDGE_RESTING") {
+    assert.ok(d.price! <= 1 - 0.485 + 1e-9, `completion must keep set ≤ $1, got ${d.price}`);
+  }
+});
+
 let failed = 0;
 for (const t of tests) {
   try {
