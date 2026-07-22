@@ -111,7 +111,7 @@ export function decideSetExit(opts: {
 
 // ── Orphan exit: limit-sell, not market-dump ────────────────────────────────
 
-export type OrphanExit = "LIMIT_SELL" | "HOLD_SELL" | "MARKET_FLATTEN";
+export type OrphanExit = "LIMIT_SELL" | "HOLD_SELL" | "MARKET_FLATTEN" | "PROFIT_TAKE";
 
 /**
  * Decide HOW to exit a lone orphan leg when the hedge-into-a-set path has not
@@ -120,6 +120,11 @@ export type OrphanExit = "LIMIT_SELL" | "HOLD_SELL" | "MARKET_FLATTEN";
  * A market-sell at the bid realizes the spread as a certain loss on every exit —
  * that is what was dumping money right after each fill. Instead:
  *
+ *   PROFIT_TAKE     the bid has risen a clear margin ABOVE cost — the orphan is
+ *                   in profit. Sell INTO the bid now (taker) to LOCK the gain and
+ *                   go flat, rather than resting at the ask and risking the market
+ *                   reverting before the passive sell fills. A directional leg you
+ *                   did not want, exited at a win, is a strict good.
  *   LIMIT_SELL      rest a MAKER sell at max(cost, ask). It crosses no spread and
  *                   can only fill at or above cost, so it NEVER realizes a loss.
  *   HOLD_SELL       such a sell is already resting — wait for it (or for the
@@ -144,8 +149,12 @@ export function decideOrphanExit(opts: {
   hardStopUsd: number;
   /** True when a maker SELL for this orphan is already resting on the book. */
   restingSellExists: boolean;
+  /** Take profit into the bid once it sits at least this far ABOVE cost — clears
+   *  the taker fee with margin, and only ever realizes a WIN. Default $0.005. */
+  profitTakeBufferUsd?: number;
 }): { action: OrphanExit; price: number; reason: string } {
   const { costBasis, bestBid, bestAsk, tick, hardStopUsd, restingSellExists } = opts;
+  const profitBuffer = opts.profitTakeBufferUsd ?? 0.005;
 
   // Runaway: the position has moved a hard-stop distance against us. A limit-sell
   // at cost will not fill here (the market left it behind), so holding only risks
@@ -157,6 +166,20 @@ export function decideOrphanExit(opts: {
       reason:
         `runaway: bid $${bestBid.toFixed(3)} is ≥$${hardStopUsd.toFixed(2)} below cost ` +
         `$${costBasis.toFixed(3)} — cap the loss (circuit breaker)`,
+    };
+  }
+
+  // Profit: the bid is comfortably above cost. Lock the gain by selling INTO the
+  // bid now (taker) and go flat — waiting at the ask risks the move reverting
+  // before it fills, and this leg is unwanted directional risk we are glad to shed
+  // at a win. Only fires above cost + buffer, so it can never realize a loss.
+  if (bestBid >= costBasis + profitBuffer) {
+    return {
+      action: "PROFIT_TAKE",
+      price: bestBid,
+      reason:
+        `bid $${bestBid.toFixed(3)} ≥ cost $${costBasis.toFixed(3)} + $${profitBuffer.toFixed(3)} ` +
+        `— lock the profit into the bid and flatten (never reverts on us)`,
     };
   }
 

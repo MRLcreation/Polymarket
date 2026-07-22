@@ -1955,8 +1955,10 @@ async function runSimplePaperTickLocked(
           continue;
         }
 
-        // oe.action === "MARKET_FLATTEN": circuit breaker. Cancel any resting
-        // limit-sell first so we do not sell the leg twice, then cap the loss.
+        // oe.action === "MARKET_FLATTEN" (cap a runaway loss) or "PROFIT_TAKE"
+        // (lock a win) — both sell the orphan INTO the bid. Cancel any resting
+        // limit-sell first so we do not sell the leg twice.
+        const isProfitTake = oe.action === "PROFIT_TAKE";
         if ((existingSells ?? []).length > 0) {
           await sb
             .from("orders")
@@ -1985,17 +1987,26 @@ async function runSimplePaperTickLocked(
           result.placed++;
           result.fills++;
           result.exits++;
-          result.emergencyFlattens++;
           cash.set(walletId, (cash.get(walletId) ?? 0) + bid * qty);
           if (pair.yes === orphan) delete pair.yes;
           if (pair.no === orphan) delete pair.no;
-          // A realized hard-stop is the market PROVING it is hostile — stay out
-          // long enough for conditions to genuinely change.
-          marketDefenseCooldown.set(marketId, Date.now() + STOP_LOSS_COOLDOWN_MS);
-          console.log(
-            `[simple-tick] ORPHAN CIRCUIT-BREAKER FLATTEN: sold ${qty} ${orphan.outcome} @ $${bid.toFixed(3)} ` +
-              `cost $${costBasis.toFixed(3)}${belowCost ? " LOSS" : ""} ageMin=${Math.round(orphanAgeMs / 60000)} — ${oe.reason}`,
-          );
+          if (isProfitTake) {
+            // A WIN, not an emergency: leave the market open to re-quote — no
+            // hostile-market cooldown.
+            console.log(
+              `[simple-tick] ORPHAN PROFIT-TAKE: sold ${qty} ${orphan.outcome} @ $${bid.toFixed(3)} ` +
+                `(cost $${costBasis.toFixed(3)}, +$${((bid - costBasis) * qty).toFixed(4)}) — ${oe.reason}`,
+            );
+          } else {
+            result.emergencyFlattens++;
+            // A realized hard-stop is the market PROVING it is hostile — stay out
+            // long enough for conditions to genuinely change.
+            marketDefenseCooldown.set(marketId, Date.now() + STOP_LOSS_COOLDOWN_MS);
+            console.log(
+              `[simple-tick] ORPHAN CIRCUIT-BREAKER FLATTEN: sold ${qty} ${orphan.outcome} @ $${bid.toFixed(3)} ` +
+                `cost $${costBasis.toFixed(3)}${belowCost ? " LOSS" : ""} ageMin=${Math.round(orphanAgeMs / 60000)} — ${oe.reason}`,
+            );
+          }
         } else {
           addHeld(walletId, marketId);
         }

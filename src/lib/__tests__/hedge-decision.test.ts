@@ -543,8 +543,10 @@ test("O4 limit-sell never realizes a loss (property over a grid)", () => {
   }
 });
 
-test("O5 ask above cost is captured as free profit", () => {
-  // Market rallied: ask 0.36 > cost 0.32. Rest the sell at the ask, not at cost.
+test("O5 bid comfortably above cost is LOCKED as profit into the bid", () => {
+  // Market rallied: bid 0.35 sits a clear margin above cost 0.32. Rather than
+  // rest passively at the ask (0.36) and risk the move reverting, take the sure
+  // win into the bid now and go flat. (Superseded the old "rest at the ask".)
   const d = decideOrphanExit({
     costBasis: 0.32,
     bestBid: 0.35,
@@ -553,8 +555,8 @@ test("O5 ask above cost is captured as free profit", () => {
     hardStopUsd: 0.1,
     restingSellExists: false,
   });
-  assert.equal(d.action, "LIMIT_SELL");
-  assert.ok(d.price >= 0.36 - 1e-9, `should rest at the ask for profit, got ${d.price}`);
+  assert.equal(d.action, "PROFIT_TAKE");
+  assert.equal(d.price, 0.35, "sells into the bid to lock the profit");
 });
 
 // ── HARD RULE: never complete a set above $1.00 (user requirement) ──────────
@@ -575,6 +577,46 @@ test("hardMaxSetLossPerShare 0 ⇒ set NEVER completes above $1.00", () => {
   if (d.action === "HEDGE_TAKER" || d.action === "HEDGE_RESTING") {
     assert.ok(d.price! <= 1 - 0.485 + 1e-9, `completion must keep set ≤ $1, got ${d.price}`);
   }
+});
+
+// ── PROFIT_TAKE: lock an orphan's gain into the bid (user requirement) ──────
+
+test("PROFIT_TAKE: bid clearly above cost ⇒ sell INTO the bid to lock the win", () => {
+  const d = decideOrphanExit({
+    costBasis: 0.5, bestBid: 0.53, bestAsk: 0.54, tick: 0.01,
+    hardStopUsd: 0.1, restingSellExists: false,
+  });
+  assert.equal(d.action, "PROFIT_TAKE");
+  assert.equal(d.price, 0.53, "sells into the bid, not the ask");
+});
+
+test("PROFIT_TAKE overrides an already-resting passive sell (grab it, don't wait)", () => {
+  const d = decideOrphanExit({
+    costBasis: 0.5, bestBid: 0.53, bestAsk: 0.54, tick: 0.01,
+    hardStopUsd: 0.1, restingSellExists: true,
+  });
+  assert.equal(d.action, "PROFIT_TAKE");
+});
+
+test("a profit smaller than the buffer stays a passive LIMIT_SELL (no churn)", () => {
+  const d = decideOrphanExit({
+    costBasis: 0.5, bestBid: 0.502, bestAsk: 0.54, tick: 0.01,
+    hardStopUsd: 0.1, restingSellExists: false, profitTakeBufferUsd: 0.005,
+  });
+  assert.equal(d.action, "LIMIT_SELL");
+});
+
+test("below cost NEVER profit-takes (rest at cost, or flatten on a runaway)", () => {
+  const rest = decideOrphanExit({
+    costBasis: 0.5, bestBid: 0.48, bestAsk: 0.49, tick: 0.01,
+    hardStopUsd: 0.1, restingSellExists: false,
+  });
+  assert.notEqual(rest.action, "PROFIT_TAKE");
+  const runaway = decideOrphanExit({
+    costBasis: 0.5, bestBid: 0.38, bestAsk: 0.39, tick: 0.01,
+    hardStopUsd: 0.1, restingSellExists: false,
+  });
+  assert.equal(runaway.action, "MARKET_FLATTEN");
 });
 
 let failed = 0;
