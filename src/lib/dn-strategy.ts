@@ -37,6 +37,10 @@ export type DnInputs = {
    *  engine passes 0.999 so tight real books (bids sum ≈ 0.999) still qualify
    *  at ≥ $0.001/set — thin but strictly never-lose. */
   maxPairPrice?: number;
+  /** Where inside the reward band BOTH legs rest, as a fraction of maxSpread.
+   *  Higher = deeper = more cushion + fewer fills + less reward. Defaults to
+   *  REWARD_BAND_TARGET_FRAC. Set per-market by toxicity (market-toxicity.ts). */
+  bandTargetFrac?: number;
 };
 
 type LegInputs = {
@@ -133,13 +137,14 @@ export function buildDnQuotes(input: DnInputs): DnQuote[] {
     perSideNotional,
     minSize = 5,
     maxPairPrice = 0.995,
+    bandTargetFrac,
   } = input;
 
   if (!yesTokenId || !noTokenId) return [];
   if (yesTokenId === noTokenId) return []; // sanity: never same token
 
-  const pYes = computeDnLegPrice({ book: bookYes, tick: tickYes, maxSpread });
-  const pNo = computeDnLegPrice({ book: bookNo, tick: tickNo, maxSpread });
+  const pYes = computeDnLegPrice({ book: bookYes, tick: tickYes, maxSpread, bandTargetFrac });
+  const pNo = computeDnLegPrice({ book: bookNo, tick: tickNo, maxSpread, bandTargetFrac });
   if (pYes === null || pNo === null) return [];
 
   // Safety guard: block any pair whose cost reaches the ceiling. At/above it the

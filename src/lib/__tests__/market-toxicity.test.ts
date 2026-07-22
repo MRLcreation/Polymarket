@@ -1,0 +1,101 @@
+// Standalone runner — `npx tsx src/lib/__tests__/market-toxicity.test.ts`
+// (bun is not installed here). Pins the toxicity classifier against the REAL
+// market names that produced the 7-day losses, plus the dial values per tier.
+import { strict as assert } from "node:assert";
+import {
+  classifyMarketToxicity,
+  TOXICITY_TIERS,
+  type ToxicityTier,
+} from "../market-toxicity";
+
+const tests: { name: string; run: () => void }[] = [];
+const test = (name: string, run: () => void) => tests.push({ name, run });
+
+const tierOf = (name: string): ToxicityTier => classifyMarketToxicity(name).tier;
+
+// ── Red: the markets that actually bled (from the live loss review) ─────────
+
+test("hourly WTI Up/Down → red", () => {
+  assert.equal(tierOf("WTI Crude Oil (WTI) Up or Down on July 22?"), "red");
+});
+
+test("esports Dota head-to-head → red", () => {
+  assert.equal(tierOf("Dota 2: BetBoom Team vs Vici Gaming - Game 1"), "red");
+});
+
+test("LoL game-winner → red", () => {
+  assert.equal(tierOf("LoL: Gen.G vs Dplus KIA - Game 1 Winner"), "red");
+});
+
+test("Counter-Strike map → red", () => {
+  assert.equal(tierOf("Counter-Strike: NIP vs Heroic (BO3) - Stakes Map 2"), "red");
+});
+
+test("bare 'X vs Y' head-to-head → red", () => {
+  assert.equal(tierOf("Lakers vs Celtics"), "red");
+});
+
+// ── Yellow: player news / props, daily crypto ──────────────────────────────
+
+test("player-news 'Will LeBron play' → yellow", () => {
+  // No "vs"/esports/hourly token, so the player-news rule owns it.
+  assert.equal(tierOf("Will LeBron James play for the Golden State Warriors?"), "yellow");
+});
+
+test("daily crypto direction → yellow", () => {
+  assert.equal(tierOf("Will Bitcoin reach $100k this week?"), "yellow");
+});
+
+// ── Green: calm / long-horizon, and the politics override ───────────────────
+
+test("politics is green even with 'vs'", () => {
+  assert.equal(tierOf("Trump vs Biden 2024 presidential election"), "green");
+});
+
+test("'Will X win' award question → yellow (it bled in the real data)", () => {
+  // Rodri Golden Ball was a −$70×3 loser, so cautious (yellow) is correct.
+  assert.equal(tierOf("Will Rodri win the Golden Ball at the 2026 awards?"), "yellow");
+});
+
+test("a truly calm dated question → green", () => {
+  assert.equal(tierOf("US recession before 2027?"), "green");
+});
+
+test("unknown market defaults to green (coverage first)", () => {
+  assert.equal(tierOf("Some brand-new market with no known pattern"), "green");
+});
+
+// ── Dial values ────────────────────────────────────────────────────────────
+
+test("deeper tiers rest deeper and size smaller", () => {
+  assert.ok(TOXICITY_TIERS.red.bandTargetFrac > TOXICITY_TIERS.yellow.bandTargetFrac);
+  assert.ok(TOXICITY_TIERS.yellow.bandTargetFrac > TOXICITY_TIERS.green.bandTargetFrac);
+  assert.ok(TOXICITY_TIERS.red.sizeMult < TOXICITY_TIERS.yellow.sizeMult);
+  assert.ok(TOXICITY_TIERS.yellow.sizeMult < TOXICITY_TIERS.green.sizeMult);
+  assert.equal(TOXICITY_TIERS.green.sizeMult, 1.0);
+});
+
+test("profile carries matching frac + size + a reason", () => {
+  const p = classifyMarketToxicity("Dota 2: Team A vs Team B");
+  assert.equal(p.tier, "red");
+  assert.equal(p.bandTargetFrac, TOXICITY_TIERS.red.bandTargetFrac);
+  assert.equal(p.sizeMult, TOXICITY_TIERS.red.sizeMult);
+  assert.ok(p.reason.length > 0);
+});
+
+test("slug is also considered when name misses", () => {
+  assert.equal(classifyMarketToxicity("Match 5", "dota-2-betboom-vs-vici").tier, "red");
+});
+
+let failed = 0;
+for (const t of tests) {
+  try {
+    t.run();
+    console.log(`  ok  ${t.name}`);
+  } catch (e) {
+    failed++;
+    console.error(`  FAIL  ${t.name}\n        ${(e as Error).message}`);
+  }
+}
+console.log(`\n${tests.length - failed}/${tests.length} passed`);
+if (failed > 0) process.exit(1);

@@ -32,6 +32,7 @@ import {
 } from "./market-data.server";
 import { recordFillMarkout, samplePendingMarkouts } from "./markout.server";
 import { flowFeatures, adverseTrendScore } from "./sweep-vs-trend";
+import { classifyMarketToxicity } from "./market-toxicity";
 import { buildDnQuotes } from "./dn-strategy";
 import {
   parseQueueTag,
@@ -368,6 +369,7 @@ type PosRow = {
 type MarketRow = {
   id: string;
   name: string;
+  slug?: string | null;
   midpoint: number | null;
   /** Polymarket conditionId — the key for the public trade tape. */
   condition_id: string | null;
@@ -925,7 +927,7 @@ async function runSimplePaperTickLocked(
   const rewardCols =
     // condition_id is required to pull the market's TRADE TAPE — the only source
     // that shows what actually fills a resting order (see paper-matcher).
-    "id,name,midpoint,condition_id,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size";
+    "id,name,slug,midpoint,condition_id,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size";
   const filtered = (cols: string, requireFresh: boolean) => {
     let q = sb
       .from("markets")
@@ -2445,11 +2447,26 @@ async function runSimplePaperTickLocked(
       const rewardMinSize = Number(m.rewards_min_size ?? 0);
       const minSize = Math.max(MIN_QTY_PER_LEG, Number.isFinite(rewardMinSize) ? rewardMinSize : 0);
 
+      // ── Toxicity tier: quote DEEPER + SMALLER on event-driven markets ─────
+      // Green (calm) keeps the base band-target + full size. Yellow/Red rest
+      // deeper (more cushion before a one-sided fill can't complete under $1,
+      // and fewer fills) and shrink size (one bad fill hurts less). A red
+      // market's near-zero reward usually then trips the survival/EV gate into
+      // skipping entirely — which is the right answer for the worst markets.
+      const tox = classifyMarketToxicity(m.name, m.slug);
+      if (tox.tier !== "green") {
+        console.log(
+          `[simple-tick] TOXICITY ${tox.tier.toUpperCase()} "${(m.name ?? "").slice(0, 36)}" — ` +
+            `${tox.reason}: frac ${tox.bandTargetFrac}, size ×${tox.sizeMult}`,
+        );
+      }
+
       // ── L1 Market Discovery gate ─────────────────────────────────────────
       // Score the market BEFORE quoting it. Two hard vetoes (empty reward band
       // on a paying pool; honest estimate under the $1/day floor) plus a quality
       // threshold. See quote-strategy.ts for why each veto exists.
-      const plannedNotional = Math.min(available * PAIR_NOTIONAL_PCT, PAIR_NOTIONAL_MAX, available);
+      const plannedNotional =
+        Math.min(available * PAIR_NOTIONAL_PCT, PAIR_NOTIONAL_MAX, available) * tox.sizeMult;
       const tape = m.condition_id ? await getRecentTrades(m.condition_id) : [];
       const mq = scoreMarket({
         poolUsdPerDay: Number(m.rewards_daily_rate ?? 0) || 0,
@@ -2488,7 +2505,8 @@ async function runSimplePaperTickLocked(
       // when bidYes + bidNo < $1.00 → the set is bought for < $1 so it can sell at
       // ≥ cost later (never lose). MAKER order: it rests until the market trades
       // into it (filled in Phase 0 RECONCILE), it is NOT instant.
-      const perSideNotional = Math.min(available * PAIR_NOTIONAL_PCT, PAIR_NOTIONAL_MAX, available);
+      const perSideNotional =
+        Math.min(available * PAIR_NOTIONAL_PCT, PAIR_NOTIONAL_MAX, available) * tox.sizeMult;
       const quotes = buildDnQuotes({
         yesTokenId: m.clob_token_id_yes,
         noTokenId: m.clob_token_id_no,
@@ -2500,6 +2518,7 @@ async function runSimplePaperTickLocked(
         perSideNotional,
         minSize,
         maxPairPrice: PAIR_MAKER_MAX,
+        bandTargetFrac: tox.bandTargetFrac,
       });
       if (quotes.length !== 2) {
         result.skipped++;
