@@ -70,6 +70,7 @@ import {
   decideHedge,
   decideSetExit,
   decideOrphanExit,
+  shouldHoldSet,
   type HedgeDecision,
 } from "./hedge-decision";
 
@@ -150,6 +151,10 @@ const MAKER_MAX_SPREAD = 0.06;
 // Hold complete sets long enough to farm rewards before take-profit exit.
 // Client focus: daily rewards farming, not 5-minute scalps.
 const MIN_HOLD_MS = 30 * 60_000;
+/** Opportunity cost of capital locked in a completed set, per day (~5% APY) —
+ *  the bar the set's own earnings must clear to justify NOT merging. Matches the
+ *  master engine's capitalCostPerDay so both price capital the same way. */
+const SET_CAPITAL_COST_PER_DAY = 0.05 / 365;
 // Maker pair-quotes to post per wallet per tick.
 const MAX_QUOTES_PER_TICK = 3;
 // How many reward markets the tick even LOOKS AT, ranked by daily pool.
@@ -219,6 +224,15 @@ const ORPHAN_STOP_LOSS = 0.04;
 // stop dumping on every 4c wiggle and give the maker exit / hedge time to work.
 // In fast/trending markets this should be tighter; it is the key risk knob.
 const ORPHAN_HARD_STOP = 0.1;
+
+// ── Orphan bounded-risk controls ───────────────────────────────────────────
+// "Rest a sell at cost and wait" is right up to a point; past it, waiting is not
+// patience but an unbounded bet funded by idle capital. These close that gap.
+/** Past this age the orphan takes the bounded exit instead of waiting longer. */
+const ORPHAN_MAX_HOLD_MS = 60 * 60_000;
+/** Sigma at which the runaway stop tightens by the full 50%. getVolatility is a
+ *  std-dev of ~2min log-returns, so 1% is already a fast book. */
+const ORPHAN_VOL_REF_SIGMA = 0.01;
 
 // ── SURVIVAL RULES: "never lose" as entry arithmetic ────────────────────────
 // Every realized loss in the ledger is an orphan repair (a one-leg fill that
@@ -1919,6 +1933,19 @@ async function runSimplePaperTickLocked(
           tick: tickO,
           hardStopUsd: ORPHAN_HARD_STOP,
           restingSellExists: restingSellQty >= orphan.quantity - 1e-9,
+          risk: {
+            qty: orphan.quantity,
+            ageMs: orphanAgeMs,
+            maxHoldMs: ORPHAN_MAX_HOLD_MS,
+            // Cap the realized loss at the SAME per-event budget entry sized for
+            // (MAX_SINGLE_EVENT_LOSS_USD): the per-share stop alone is size-blind
+            // and can overshoot it on a large leg.
+            maxUnrealizedLossUsd: MAX_SINGLE_EVENT_LOSS_USD,
+            sigma: getVolatility(orphan.token_id!),
+            volRefSigma: ORPHAN_VOL_REF_SIGMA,
+            // msToResolution/resolutionExitMs: left undefined until `markets`
+            // stores an end-date (Polymarket returns endDate; we don't persist it).
+          },
         });
 
         if (oe.action === "HOLD_SELL") {
@@ -2132,11 +2159,25 @@ async function runSimplePaperTickLocked(
       const entryNoMs = pair.no.entry_time ? new Date(pair.no.entry_time).getTime() : Date.now();
       const pairAgeMs = Date.now() - Math.min(entryYesMs, entryNoMs);
 
+      // HOLD-vs-MERGE is an EV question, not a timer. A complete set cannot
+      // appreciate ($1.00 by contract), so the only reason to keep sitting is if
+      // it still EARNS more than the locked capital would earn redeployed. The
+      // MARGINAL reward of holding a completed set is ZERO — PHASE 3 accrues only
+      // to resting BUY orders with unfilled size, and a completed set has none;
+      // any other ladder rungs in this market earn whether or not this set merges.
+      // (This replaces a fixed 30-minute hold that assumed a reward that never
+      // arrives, and so was pure capital drag.)
+      const holdEval = shouldHoldSet({
+        rewardUsdPerDay: 0,
+        capitalUsd: buyPerSet * n,
+        capitalCostPerDay: SET_CAPITAL_COST_PER_DAY,
+      });
+
       // Does the BOOK beat the contract? Only then is selling rational.
       const setExit = decideSetExit({
         buyPerSet,
         sellPerSet,
-        holdYet: pairAgeMs < MIN_HOLD_MS,
+        holdYet: holdEval.hold,
       });
 
       if (n > 0 && setExit.action !== "SELL") {

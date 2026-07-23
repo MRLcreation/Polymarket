@@ -109,9 +109,86 @@ export function decideSetExit(opts: {
   };
 }
 
+/**
+ * Should a COMPLETE set keep sitting, or merge now?
+ *
+ * A complete set is worth exactly $1.00 and cannot appreciate, so "wait for a
+ * better price" is not a reason to hold — there is no price. The ONLY defensible
+ * reason is that the position still EARNS more than the capital would earn if it
+ * were freed and redeployed.
+ *
+ * What it earns is the MARGINAL reward of continuing to hold, and on Polymarket
+ * that is ZERO: rewards accrue to orders RESTING on the book with unfilled size
+ * (see the PHASE 3 accrual, which selects side=BUY / status Open|PartiallyFilled
+ * and skips anything with `size - filled ≈ 0`). A completed set has no such size.
+ * Any other ladder rungs still resting in the same market keep earning whether or
+ * not THIS set is merged, so they are not attributable to holding it.
+ *
+ * Hence the honest arithmetic below almost always says MERGE — which is the
+ * point: it replaces a fixed timer that assumed a reward that never arrives. The
+ * `rewardUsdPerDay` input stays explicit so the rule remains correct if that ever
+ * changes (a venue that paid on inventory, say).
+ */
+export function shouldHoldSet(opts: {
+  /** MARGINAL $/day this set earns by continuing to sit. Completed set ⇒ 0. */
+  rewardUsdPerDay: number;
+  /** Capital locked in the set (buyPerSet × sets). */
+  capitalUsd: number;
+  /** Opportunity cost of that capital, as a per-day fraction. */
+  capitalCostPerDay: number;
+  /** Edge the hold must beat before the exposure is worth it. Default $0. */
+  marginUsdPerDay?: number;
+}): { hold: boolean; carryUsdPerDay: number; reason: string } {
+  const carry = Math.max(0, opts.capitalUsd) * Math.max(0, opts.capitalCostPerDay);
+  const margin = opts.marginUsdPerDay ?? 0;
+  const reward = Math.max(0, opts.rewardUsdPerDay);
+  const hold = reward > carry + margin;
+  return {
+    hold,
+    carryUsdPerDay: +carry.toFixed(6),
+    reason: hold
+      ? `hold: earns $${reward.toFixed(4)}/day vs $${carry.toFixed(4)}/day carry on ` +
+        `$${opts.capitalUsd.toFixed(2)} locked`
+      : `merge: earns $${reward.toFixed(4)}/day, below the $${carry.toFixed(4)}/day carry on ` +
+        `$${opts.capitalUsd.toFixed(2)} locked — free the capital`,
+  };
+}
+
 // ── Orphan exit: limit-sell, not market-dump ────────────────────────────────
 
 export type OrphanExit = "LIMIT_SELL" | "HOLD_SELL" | "MARKET_FLATTEN" | "PROFIT_TAKE";
+
+/**
+ * Bounded-risk controls for a lone (orphan) leg.
+ *
+ * "Rest a sell at cost and wait" is the right FIRST answer, but it is not a
+ * complete one: if the market never comes back, waiting forever converts a small
+ * capped loss into an open-ended one while the capital earns nothing. Each field
+ * below closes one of those escape hatches. All are optional — an omitted field
+ * simply leaves that control inactive, so callers adopt them one at a time.
+ */
+export type OrphanRiskControls = {
+  /** Shares held — required for the dollar-denominated loss cap. */
+  qty?: number;
+  /** How long this orphan has been open. */
+  ageMs?: number;
+  /** Force a bounded exit once the leg has been held this long. */
+  maxHoldMs?: number;
+  /** Force a bounded exit once unrealized loss reaches this many DOLLARS.
+   *  Complements `hardStopUsd`, which is per-share and therefore size-blind. */
+  maxUnrealizedLossUsd?: number;
+  /** Time until the market resolves. Requires a market end-date, which the
+   *  markets table does not store yet — leave undefined until it does. */
+  msToResolution?: number;
+  /** Exit when resolution is nearer than this. */
+  resolutionExitMs?: number;
+  /** Realized volatility (see getVolatility). Tightens the stop when elevated. */
+  sigma?: number;
+  /** Sigma at which the stop tightens by the full `volTightenMax`. */
+  volRefSigma?: number;
+  /** Largest fraction the stop may tighten under high vol (0..1). Default 0.5. */
+  volTightenMax?: number;
+};
 
 /**
  * Decide HOW to exit a lone orphan leg when the hedge-into-a-set path has not
@@ -152,27 +229,26 @@ export function decideOrphanExit(opts: {
   /** Take profit into the bid once it sits at least this far ABOVE cost — clears
    *  the taker fee with margin, and only ever realizes a WIN. Default $0.005. */
   profitTakeBufferUsd?: number;
+  /** Bounded-risk controls. Each is independent and inactive when omitted. */
+  risk?: OrphanRiskControls;
 }): { action: OrphanExit; price: number; reason: string } {
   const { costBasis, bestBid, bestAsk, tick, hardStopUsd, restingSellExists } = opts;
   const profitBuffer = opts.profitTakeBufferUsd ?? 0.005;
+  const risk = opts.risk ?? {};
 
-  // Runaway: the position has moved a hard-stop distance against us. A limit-sell
-  // at cost will not fill here (the market left it behind), so holding only risks
-  // more. Cap the loss.
-  if (bestBid > 0 && bestBid <= costBasis - hardStopUsd + 1e-9) {
-    return {
-      action: "MARKET_FLATTEN",
-      price: bestBid,
-      reason:
-        `runaway: bid $${bestBid.toFixed(3)} is ≥$${hardStopUsd.toFixed(2)} below cost ` +
-        `$${costBasis.toFixed(3)} — cap the loss (circuit breaker)`,
-    };
-  }
+  // Volatility-tightened stop. A fast book can run straight THROUGH a wide stop
+  // between two ticks, so the stop shrinks as realized vol rises — at or above
+  // `volRefSigma` it tightens by the full `volTightenMax`. No sigma ⇒ unchanged.
+  const volTightenMax = Math.max(0, Math.min(1, risk.volTightenMax ?? 0.5));
+  const volFactor =
+    risk.sigma != null && risk.volRefSigma != null && risk.volRefSigma > 0
+      ? Math.min(1, Math.max(0, risk.sigma) / risk.volRefSigma)
+      : 0;
+  const effectiveStop = hardStopUsd * (1 - volTightenMax * volFactor);
 
-  // Profit: the bid is comfortably above cost. Lock the gain by selling INTO the
-  // bid now (taker) and go flat — waiting at the ask risks the move reverting
-  // before it fills, and this leg is unwanted directional risk we are glad to shed
-  // at a win. Only fires above cost + buffer, so it can never realize a loss.
+  // ── 1. PROFIT first — a clear win is taken whatever else is true ───────────
+  // (Any forced exit below would sell into this same bid anyway; taking it here
+  // books it as the win it is.)
   if (bestBid >= costBasis + profitBuffer) {
     return {
       action: "PROFIT_TAKE",
@@ -183,7 +259,59 @@ export function decideOrphanExit(opts: {
     };
   }
 
-  // Otherwise rest a maker SELL that never realizes a loss: at cost, or at the ask
+  // ── 2. FORCED EXITS — bound the damage of a leg that is not coming back ────
+  // Holding forever is NOT a risk control: each rule below converts an open-ended
+  // directional exposure into a certain, bounded one. All sell into the bid.
+  const flatten = (reason: string) =>
+    ({ action: "MARKET_FLATTEN" as const, price: bestBid, reason });
+
+  // 2a. Runaway: the position moved a (vol-adjusted) stop-width against us. A
+  //     limit-sell at cost cannot fill here — the market left it behind.
+  if (bestBid > 0 && bestBid <= costBasis - effectiveStop + 1e-9) {
+    return flatten(
+      `runaway: bid $${bestBid.toFixed(3)} is ≥$${effectiveStop.toFixed(3)} below cost ` +
+        `$${costBasis.toFixed(3)}` +
+        (volFactor > 0 ? ` (stop tightened ${(volTightenMax * volFactor * 100).toFixed(0)}% by vol)` : "") +
+        ` — cap the loss (circuit breaker)`,
+    );
+  }
+
+  // 2b. Dollar loss cap. `hardStopUsd` is PER SHARE and so ignores size: a large
+  //     leg can blow the per-event budget long before the per-share stop trips.
+  if (risk.qty != null && risk.maxUnrealizedLossUsd != null && bestBid > 0) {
+    const unrealized = (costBasis - bestBid) * risk.qty;
+    if (unrealized >= risk.maxUnrealizedLossUsd) {
+      return flatten(
+        `unrealized loss $${unrealized.toFixed(2)} on ${risk.qty} sh reached the ` +
+          `$${risk.maxUnrealizedLossUsd.toFixed(2)} per-event budget — cap it`,
+      );
+    }
+  }
+
+  // 2c. Resolution proximity. A lone leg that settles is a 0-or-1 gamble, which is
+  //     the opposite of what a delta-neutral maker is here to do.
+  if (
+    risk.msToResolution != null &&
+    risk.resolutionExitMs != null &&
+    risk.msToResolution <= risk.resolutionExitMs
+  ) {
+    return flatten(
+      `resolution in ${Math.round(risk.msToResolution / 60_000)}min — a lone leg must ` +
+        `not ride into settlement (0-or-1 gamble)`,
+    );
+  }
+
+  // 2d. Max hold. Capital parked in a directional leg earns nothing and its tail
+  //     only fattens with time; past the budget, take the bounded exit.
+  if (risk.ageMs != null && risk.maxHoldMs != null && risk.ageMs >= risk.maxHoldMs) {
+    return flatten(
+      `held ${Math.round(risk.ageMs / 60_000)}min ≥ max ${Math.round(risk.maxHoldMs / 60_000)}min ` +
+        `— stop waiting for a recovery that has not come`,
+    );
+  }
+
+  // ── 3. Otherwise rest a maker SELL that never realizes a loss ──────────────
+  // at cost, or at the ask
   // if the ask is already above cost (free money). Must be a valid resting ask
   // (strictly above the current bid).
   const floorAsk = bestAsk > 0 ? bestAsk : costBasis;

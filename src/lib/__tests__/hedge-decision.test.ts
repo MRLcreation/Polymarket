@@ -9,6 +9,7 @@ import {
   decideHedge,
   decideSetExit,
   decideOrphanExit,
+  shouldHoldSet,
   vwapToFill,
   DEFAULT_HEDGE_CONFIG,
   SET_REDEEM_VALUE,
@@ -617,6 +618,131 @@ test("below cost NEVER profit-takes (rest at cost, or flatten on a runaway)", ()
     hardStopUsd: 0.1, restingSellExists: false,
   });
   assert.equal(runaway.action, "MARKET_FLATTEN");
+});
+
+// ── Orphan bounded-risk controls (requirement #5) ───────────────────────────
+
+const baseOrphan = {
+  costBasis: 0.5, bestBid: 0.49, bestAsk: 0.51, tick: 0.01,
+  hardStopUsd: 0.1, restingSellExists: false,
+};
+
+test("RISK: without controls a small drawdown just rests at cost (unchanged)", () => {
+  const d = decideOrphanExit(baseOrphan);
+  assert.equal(d.action, "LIMIT_SELL");
+});
+
+test("RISK max-hold: past the age budget it stops waiting and exits", () => {
+  const d = decideOrphanExit({
+    ...baseOrphan,
+    risk: { ageMs: 61 * 60_000, maxHoldMs: 60 * 60_000 },
+  });
+  assert.equal(d.action, "MARKET_FLATTEN");
+  assert.match(d.reason, /max/i);
+  // Inside the budget it keeps waiting.
+  const still = decideOrphanExit({
+    ...baseOrphan,
+    risk: { ageMs: 10 * 60_000, maxHoldMs: 60 * 60_000 },
+  });
+  assert.equal(still.action, "LIMIT_SELL");
+});
+
+test("RISK dollar cap: size-blind per-share stop is backstopped by $ budget", () => {
+  // 1c/share under water — nowhere near the 10c per-share stop — but on 1200
+  // shares that is $12, past a $10 per-event budget.
+  const d = decideOrphanExit({
+    ...baseOrphan,
+    risk: { qty: 1200, maxUnrealizedLossUsd: 10 },
+  });
+  assert.equal(d.action, "MARKET_FLATTEN");
+  assert.match(d.reason, /budget/i);
+  // Same drawdown, small position ⇒ still just waits.
+  const small = decideOrphanExit({
+    ...baseOrphan,
+    risk: { qty: 100, maxUnrealizedLossUsd: 10 },
+  });
+  assert.equal(small.action, "LIMIT_SELL");
+});
+
+test("RISK resolution proximity: a lone leg never rides into settlement", () => {
+  const d = decideOrphanExit({
+    ...baseOrphan,
+    risk: { msToResolution: 4 * 60_000, resolutionExitMs: 10 * 60_000 },
+  });
+  assert.equal(d.action, "MARKET_FLATTEN");
+  assert.match(d.reason, /resolution/i);
+});
+
+test("RISK volatility tightens the stop (exits sooner in a fast book)", () => {
+  // Bid 0.44 = 6c under cost: inside the 10c stop normally, but at/above the
+  // reference sigma the stop halves to 5c and the exit trips.
+  const calm = decideOrphanExit({ ...baseOrphan, bestBid: 0.44, bestAsk: 0.46 });
+  assert.equal(calm.action, "LIMIT_SELL", "calm book keeps the wide stop");
+
+  const fast = decideOrphanExit({
+    ...baseOrphan, bestBid: 0.44, bestAsk: 0.46,
+    risk: { sigma: 0.02, volRefSigma: 0.01, volTightenMax: 0.5 },
+  });
+  assert.equal(fast.action, "MARKET_FLATTEN");
+  assert.match(fast.reason, /vol/i);
+});
+
+test("RISK: a WIN still profit-takes even when a forced-exit rule also fires", () => {
+  const d = decideOrphanExit({
+    ...baseOrphan,
+    bestBid: 0.53, // clearly above cost
+    risk: { ageMs: 99 * 60_000, maxHoldMs: 60 * 60_000, qty: 1200, maxUnrealizedLossUsd: 10 },
+  });
+  assert.equal(d.action, "PROFIT_TAKE", "profit is booked as a win, not a flatten");
+});
+
+// ── EV-based hold duration (replaces the fixed 30-minute timer) ─────────────
+
+test("HOLD-EV: a completed set earns nothing ⇒ merge, free the capital", () => {
+  const d = shouldHoldSet({
+    rewardUsdPerDay: 0, // marginal reward of holding a completed set
+    capitalUsd: 200,
+    capitalCostPerDay: 0.05 / 365,
+  });
+  assert.equal(d.hold, false);
+  assert.match(d.reason, /free the capital/i);
+  assert.ok(d.carryUsdPerDay > 0, "locked capital must carry a positive cost");
+});
+
+test("HOLD-EV: holds only when earnings genuinely beat the carry", () => {
+  const carry = 200 * (0.05 / 365); // ≈ $0.027/day
+  const beats = shouldHoldSet({
+    rewardUsdPerDay: carry * 10,
+    capitalUsd: 200,
+    capitalCostPerDay: 0.05 / 365,
+  });
+  assert.equal(beats.hold, true);
+
+  const ties = shouldHoldSet({
+    rewardUsdPerDay: carry, // exactly equal is NOT enough
+    capitalUsd: 200,
+    capitalCostPerDay: 0.05 / 365,
+  });
+  assert.equal(ties.hold, false);
+});
+
+test("HOLD-EV: the margin knob raises the bar", () => {
+  const d = shouldHoldSet({
+    rewardUsdPerDay: 1,
+    capitalUsd: 200,
+    capitalCostPerDay: 0.05 / 365,
+    marginUsdPerDay: 5, // demand a big edge
+  });
+  assert.equal(d.hold, false);
+});
+
+test("HOLD-EV: zero locked capital cannot justify merging on carry alone", () => {
+  const d = shouldHoldSet({
+    rewardUsdPerDay: 0.01,
+    capitalUsd: 0,
+    capitalCostPerDay: 0.05 / 365,
+  });
+  assert.equal(d.hold, true, "no carry to beat ⇒ any positive earning holds");
 });
 
 let failed = 0;
