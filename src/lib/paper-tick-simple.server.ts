@@ -142,6 +142,12 @@ const MIN_QTY_PER_LEG = 5; // Polymarket min order size
 // rounding error, not a margin.
 const PAIR_MAKER_MAX = 0.995;
 const SET_NEVER_LOSE_MAX = 0.999; // buyPerSet must be < this at ENTRY
+// Profit (per share) a hedge-COMPLETED set must still clear. The completed set
+// cost may never exceed (1 − this). Used both in the decideHedge config AND in
+// the re-hedge fallback below, so a completion can never bypass the margin — not
+// even when decideHedge threw and returned no ceiling. See the Iran set that
+// completed at exactly $1.000 via the fallback (setCap = SET_NEVER_LOSE_MAX).
+const MIN_SET_PROFIT_PER_SHARE = 0.02;
 // What a complete set is actually WORTH. 1 YES + 1 NO burns back into exactly
 // $1.00 of collateral via the CTF contract (mergePositions), and redeems for
 // exactly $1.00 at resolution. This is a contract guarantee, not a market price:
@@ -240,6 +246,11 @@ const ORPHAN_HARD_STOP = 0.1;
 // patience but an unbounded bet funded by idle capital. These close that gap.
 /** Past this age the orphan takes the bounded exit instead of waiting longer. */
 const ORPHAN_MAX_HOLD_MS = 60 * 60_000;
+/** A filled leg already this far ABOVE its cost is taken as PROFIT immediately —
+ *  sold into the bid, hedge abandoned — rather than hedged into a +$0.02 set. A
+ *  sure win + going flat beats completing the set, and removes the directional
+ *  leg. Matches decideOrphanExit's profit buffer. */
+const ORPHAN_PROFIT_TAKE_BUFFER = 0.005;
 /** Sigma at which the runaway stop tightens by the full 50%. getVolatility is a
  *  std-dev of ~2min log-returns, so 1% is already a fast book. */
 const ORPHAN_VOL_REF_SIGMA = 0.01;
@@ -296,7 +307,9 @@ const MAX_SINGLE_EVENT_LOSS_USD = 15;
 // spread donation, so the ladder gets minutes to earn a free fill first.
 const ADNRE_REPRICE_MS = 60_000; // escalate the resting hedge every minute
 const ADNRE_AGGRESSIVE_AFTER_MS = 10 * 60_000; // hedge timeout → pay up (bounded)
-const ADNRE_MAX_OVERPAY = 0.01; // aggressive set may cost ≤ $1.01 total
+// (ADNRE_MAX_OVERPAY removed: aggressive completion no longer overpays above $1 —
+//  the hard "never above par" rule wins; an un-completable orphan takes its own
+//  bounded exit instead. See setCap fallback + MIN_SET_PROFIT_PER_SHARE.)
 const ADNRE_PREDICT_WINDOW_MS = 30 * 60_000; // fill-side prediction lookback
 
 // ── Predict Future Risk (pre-fill retreat) ──────────────────────────────────
@@ -1573,6 +1586,55 @@ async function runSimplePaperTickLocked(
           ? Date.now() - new Date(orphan.entry_time).getTime()
           : ORPHAN_GRACE_MS;
 
+        // ── PROFIT FIRST (user rule): a filled leg already comfortably in profit
+        // is SOLD into the bid NOW and the hedge is abandoned — do not try to
+        // complete a set for +$0.02 when the leg itself is worth +$X and can be
+        // banked risk-free. This must run BEFORE decideHedge, or the engine would
+        // instead rest a hedge and sit on the winning leg while the move reverts
+        // (observed: two +$3.91 orphans held 13 min without exiting).
+        {
+          const oBookNow = await bookFor(orphan.token_id!);
+          const oCost = Number(orphan.avg_price ?? 0);
+          if (oBookNow && oBookNow.bestBid >= oCost + ORPHAN_PROFIT_TAKE_BUFFER) {
+            const bid = oBookNow.bestBid;
+            const qty = orphan.quantity;
+            // Cancel BOTH sides' resting orders: the filled-side BUY (stop adding)
+            // and the missing-side hedge (we are no longer completing the set).
+            await sb
+              .from("orders")
+              .update({ status: "Cancelled" })
+              .eq("wallet_id", walletId)
+              .eq("market_id", marketId)
+              .eq("paper", true)
+              .in("status", ["Open", "PartiallyFilled"]);
+            const r = await fillTakerLeg(sb, {
+              walletId,
+              marketId,
+              tokenId: orphan.token_id!,
+              outcome: (orphan.outcome ?? "YES").toUpperCase() === "NO" ? "NO" : "YES",
+              side: "SELL",
+              price: bid,
+              size: qty,
+              strategy: "delta_neutral",
+              tag: `profit-take-${(orphan.outcome ?? "YES").slice(0, 1)}-${marketId.slice(0, 8)}`,
+            });
+            if (r.ok) {
+              cash.set(walletId, (cash.get(walletId) ?? 0) + bid * qty);
+              result.placed++;
+              result.fills++;
+              result.exits++;
+              if (pair.yes === orphan) delete pair.yes;
+              if (pair.no === orphan) delete pair.no;
+              console.log(
+                `[simple-tick] ORPHAN PROFIT-TAKE (pre-hedge): sold ${qty} ${orphan.outcome} @ ` +
+                  `$${bid.toFixed(3)} (cost $${oCost.toFixed(3)}, +$${((bid - oCost) * qty).toFixed(4)}) ` +
+                  `— profit locked, hedge abandoned`,
+              );
+              continue;
+            }
+          }
+        }
+
         // Cancel resting BUYs on the FILLED side only — adding to the orphan is
         // not hedging. The MISSING side's resting bid is the hedge: it fills on
         // mean-reversion and completes the set below $1 at a locked profit.
@@ -1673,7 +1735,7 @@ async function runSimplePaperTickLocked(
                 // still clear 2¢/set — marginal ones become orphans instead, which
                 // the orphan controls (profit-take, $ cap, max-hold, vol stop) now
                 // handle properly.
-                minSetProfitPerShare: 0.01,
+                minSetProfitPerShare: MIN_SET_PROFIT_PER_SHARE,
               },
             );
             console.log(
@@ -1700,9 +1762,15 @@ async function runSimplePaperTickLocked(
         //    exit this code already takes unconditionally at grace expiry. The
         //    legacy never-lose ceiling remains the fallback if the decision
         //    module was unavailable.
+        // Fallback ceiling when decideHedge returned nothing (it threw and was
+        // caught). It MUST honour the same "never above $1, keep the profit
+        // margin" rule as the decision itself — the old fallback (ADNRE 1.01 /
+        // SET_NEVER_LOSE_MAX 0.999) let a set complete at up to $1.01, which is
+        // exactly how the Iran set landed on $1.000. Cap at 1 − profit margin; if
+        // the missing leg can't be bought that cheaply, the orphan is left to its
+        // own bounded exit rather than completed above par.
         const setCap =
-          hedgeDecision?.maxSetCost ??
-          (adnrePhase === "AGGRESSIVE" ? 1 + ADNRE_MAX_OVERPAY : SET_NEVER_LOSE_MAX);
+          hedgeDecision?.maxSetCost ?? Math.min(SET_NEVER_LOSE_MAX, 1 - MIN_SET_PROFIT_PER_SHARE);
         let rehedged = false;
         // Do not cross when the decision says a resting hedge is the better EV.
         const takerAllowedByDecision =

@@ -46,7 +46,13 @@ export type ToxicityProfile = {
 /** The dial values per tier. Tunable in one place; later these can come from
  *  measured markout rather than being fixed. */
 export const TOXICITY_TIERS: Record<ToxicityTier, { bandTargetFrac: number; sizeMult: number }> = {
-  green: { bandTargetFrac: 0.4, sizeMult: 1.0 },
+  // Green (calm, low-toxicity) quotes closer to mid (0.40 → 0.25) to invite MORE
+  // fills and earn MORE reward (score rises ~0.36 → 0.56) — deliberately, on the
+  // safest tier only. This does NOT raise the loss ceiling: entry sum ≤0.995 still
+  // means a completed set profits, an orphan still rests at ≥cost (PROFIT_TAKE on
+  // a favourable move), per-fill loss is still capped ($15) and daily at $500.
+  // Yellow/Red stay DEEP — toxicity is concentrated there, so they must not fill.
+  green: { bandTargetFrac: 0.25, sizeMult: 1.0 },
   yellow: { bandTargetFrac: 0.6, sizeMult: 0.5 },
   red: { bandTargetFrac: 0.75, sizeMult: 0.15 },
 };
