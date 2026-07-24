@@ -339,6 +339,12 @@ export type HedgeConfig = {
   maxWaitMs: number;
   /** Gap backstop only — parity normally binds first. */
   hardMaxSetLossPerShare: number;
+  /** Profit the completed set must still CLEAR, per share. The hedge may only
+   *  complete a set for at most (1 − this). 0 ⇒ break-even completions allowed
+   *  (a set landing at exactly $1.00 earns nothing); 0.02 ⇒ every completion must
+   *  leave ≥2¢/set. Raising it turns marginal completions into orphans instead,
+   *  which is only safe because the orphan path has its own bounded-risk controls. */
+  minSetProfitPerShare: number;
   /** Stop + flatten slip, for modelling the no-fill outcome. */
   worstFlattenLossPerShare: number;
   /** ABSOLUTE $ cap on unhedged notional (strategy_settings.max_inventory_usdc). */
@@ -356,15 +362,40 @@ export type HedgeConfig = {
 };
 
 export const DEFAULT_HEDGE_CONFIG: HedgeConfig = {
-  maxWaitMs: 30_000,
-  hardMaxSetLossPerShare: 0.1,
-  worstFlattenLossPerShare: 0.05,
+  // HEDGE CHECK ONLY — how long a one-sided fill may wait for the opposite leg
+  // before the engine must take the cheaper of (cross now) / (sell back). This is
+  // NOT the orphan's lifetime: once this expires the orphan path takes over with
+  // its own budget (ORPHAN_MAX_HOLD_MS, rest-at-cost, profit-take).
+  //
+  // 5s = one tick (PAPER_TICK_INTERVAL_SEC), the floor this architecture can
+  // actually honour — the engine cannot react faster than it wakes. The practical
+  // effect is that passive resting hedges stop being viable (5s is far too short
+  // to fill one), so the decision collapses to "cross or sell back, whichever is
+  // cheaper", which is exactly the intent.
+  maxWaitMs: 5_000,
+  // SAFE BY DEFAULT: zero gap backstop ⇒ maxSetCost ≤ $1.00. The old default of
+  // 0.1 let a hedge complete a set for up to $1.10, which is exactly how the
+  // measured −$9.99 (set $1.065) and −$4.00 (set $1.020) losses were booked. A
+  // caller that wants to overpay must now say so explicitly; nobody inherits it.
+  hardMaxSetLossPerShare: 0,
+  minSetProfitPerShare: 0,
+  // Must match the REAL circuit breaker (ORPHAN_HARD_STOP = 0.10 in paper-tick).
+  // At 0.05 the EV model priced the no-fill branch at half its true cost, so
+  // "wait" always looked better than it was — a systematic bias toward holding a
+  // leg that is running away. The model and the stop have to be the same number.
+  worstFlattenLossPerShare: 0.1,
   maxInventoryUsd: 2000,
   warnFrac: 0.05,
   emergencyFrac: 0.1,
   warnEdgeFrac: 0.2,
   inventoryCarryFraction: 0.25,
-  driftWindowMs: 60 * 60_000,
+  // The drift is divided by the window to get a per-minute rate, so a LONG window
+  // dilutes exactly the moves that matter: a 10c adverse move over the last 2
+  // minutes became 10/60 = 0.17c/min on the old 1h window — invisible to a
+  // decision taken within 30 seconds. 10 minutes keeps recent, sharp moves sharp.
+  // (Longer term this should be replaced by the 60s sweep-vs-trend flow features
+  // once markout data has validated them — see sweep-vs-trend.ts.)
+  driftWindowMs: 10 * 60_000,
   restLadderTicks: 3,
   snapshotsPerMinute: 1,
 };
@@ -474,7 +505,7 @@ export function decideHedge(
 
   // ── The ceiling (see the parity derivation in the module header) ───────────
   const parityCap = 1 - bOrph;
-  const gapBackstop = 1 - a + cfg.hardMaxSetLossPerShare;
+  const gapBackstop = 1 - a + cfg.hardMaxSetLossPerShare - cfg.minSetProfitPerShare;
   const maxHedgePrice = Math.min(parityCap, gapBackstop, 1 - tick);
   const maxSetCost = a + maxHedgePrice;
 

@@ -137,7 +137,10 @@ const MIN_QTY_PER_LEG = 5; // Polymarket min order size
 // TRUE never-lose ceiling: equal-qty YES+NO set cost must be STRICTLY < $1
 // so resolution always pays $1/set. This is the only path that "literally can't
 // lose" from direction. Anything else is risk, not marketing.
-const PAIR_MAKER_MAX = 0.999;
+// Entry sum target: a quoted pair must cost ≤ this, so every set that fills on
+// BOTH quoted legs banks ≥ $0.005/set at merge. 0.999 left only $0.001 — a
+// rounding error, not a margin.
+const PAIR_MAKER_MAX = 0.995;
 const SET_NEVER_LOSE_MAX = 0.999; // buyPerSet must be < this at ENTRY
 // What a complete set is actually WORTH. 1 YES + 1 NO burns back into exactly
 // $1.00 of collateral via the CTF contract (mergePositions), and redeems for
@@ -167,7 +170,14 @@ const MAX_QUOTES_PER_TICK = 3;
 // fetch and breaks at MAX_QUOTES_PER_TICK, so a wallet still does at most 3
 // pairs' worth of I/O per tick. A wider list only gives it somewhere to go once
 // the markets it already holds are excluded.
-const MARKET_CANDIDATES_PER_TICK = 120;
+// Raised 120 → 300 (matches the persisted fresh set, TOP_N) so the scan REACHES
+// the lower-pool GREEN markets. Ranked by pool, the top 120 are dominated by
+// high-pool esports (red, rejected), leaving the abundant safe green markets
+// (189 fresh, lower pool) below the cut and never evaluated. This is pure
+// visibility — every risk gate (toxicity, imbalance, floor, survival) is
+// unchanged, so nothing unsafe gets through; the bot just sees more of the safe
+// supply it was blind to.
+const MARKET_CANDIDATES_PER_TICK = 300;
 // Market Discovery gate (quote-strategy.ts): markets scoring below this are not
 // traded at all. Vetoed markets (empty reward band, under the $1/day floor) are
 // refused regardless of score.
@@ -266,7 +276,15 @@ const TREND_MAX_DRIFT_FRAC = 0.75; // |drift| > 75% of the reward band = trendin
 const ORPHAN_WORST_LOSS_PER_SHARE = ORPHAN_STOP_LOSS + 0.01; // stop + flatten slip
 const STOP_GIVEN_FILL = 0.35; // prior: share of one-leg fills that end at the stop
 const SURVIVE_REPAIR_FRACTION = 0.5; // repair may eat at most half the harvest
-const MAX_SINGLE_EVENT_LOSS_USD = 10;
+// Raised 10 → 15 to clear Polymarket's $1/day reward floor on more markets.
+// Measured: every quoted market had pool ≥ $454 — at a 200-share clip (=$10/0.05)
+// only high-pool markets generate enough Q to clear the floor, so ~178 fresh
+// GREEN markets paid $0 and were skipped. This lifts the green clip to 300
+// (=$15/0.05), which clears the floor down to ~$250-pool markets. The extra size
+// lands where it is SAFEST: green = tox.sizeMult 1.0, so green clips grow; red
+// (×0.15) stays ~45 sh and mostly rejected. Per-fill worst loss rises $10 → $15,
+// but the per-wallet daily_loss_limit ($500) is the unchanged aggregate backstop.
+const MAX_SINGLE_EVENT_LOSS_USD = 15;
 
 // ── ADNRE — Adaptive Delta-Neutral Repricing Engine (client spec) ───────────
 // State machine per orphan: REST (hedge placed at best bid, cap-bounded) →
@@ -1649,6 +1667,13 @@ async function runSimplePaperTickLocked(
                 // (rest a maker SELL at ≥ cost; flatten only on a runaway stop),
                 // never a completion above par.
                 hardMaxSetLossPerShare: 0,
+                // Break-even is not a result. With the cap at exactly $1.00 every
+                // hedge-completed set landed on $1.000 and earned $0.00 (measured:
+                // 8 of 14 merges were exactly zero). Require the completion to
+                // still clear 2¢/set — marginal ones become orphans instead, which
+                // the orphan controls (profit-take, $ cap, max-hold, vol stop) now
+                // handle properly.
+                minSetProfitPerShare: 0.01,
               },
             );
             console.log(

@@ -68,49 +68,55 @@ function bugScenario(over: Partial<HedgeDecisionInput> = {}): HedgeDecisionInput
 
 // ── T1: REGRESSION — the unfillable hedge ───────────────────────────────────
 
-test("T1 regression: ceiling reaches the market (old cap 0.513 could not)", () => {
+test("T1 regression: ceiling clears the legacy cap but never breaches $1.00", () => {
   const d = decideHedge(bugScenario());
 
-  // The old formula produced 0.999 - 0.485 - 0.001 = 0.513, which sits BELOW
-  // the entire NO book (bestBid 0.535) and therefore matched zero taker prints.
+  // The old formula produced 0.999 - 0.485 - 0.001 = 0.513, which sat BELOW the
+  // entire NO book (bestBid 0.535) and so matched zero taker prints — the bug.
   const legacy = oldCap(0.485, 0.001);
   assert.ok(Math.abs(legacy - 0.513) < 1e-9, `legacy cap should be 0.513, got ${legacy}`);
   assert.ok(
     d.maxHedgePrice > legacy,
-    `new ceiling ${d.maxHedgePrice} must exceed the legacy cap ${legacy}`,
+    `ceiling ${d.maxHedgePrice} must still clear the legacy cap ${legacy}`,
   );
 
-  // Parity: 1 - orphan bestBid = 1 - 0.455 = 0.545 — it reaches the ask.
+  // With the SAFE default (hardMaxSetLossPerShare = 0) the binding bound is the
+  // $1.00 rule, not parity: 1 - avg = 1 - 0.485 = 0.515 (parity would be 0.545).
   assert.ok(
-    Math.abs(d.maxHedgePrice - 0.545) < 1e-9,
-    `expected parity ceiling 0.545, got ${d.maxHedgePrice}`,
+    Math.abs(d.maxHedgePrice - 0.515) < 1e-9,
+    `expected the $1 bound 0.515, got ${d.maxHedgePrice}`,
   );
-  assert.ok(d.maxHedgePrice >= 0.545 - 1e-9, "ceiling must reach the missing-side ask");
+  assert.ok(d.maxSetCost <= 1 + 1e-9, `set must never exceed $1.00, got ${d.maxSetCost}`);
 
-  // It must not sit and rot.
-  assert.notEqual(d.action, "WAIT");
-
-  // Whatever it chose must be executable against the real book.
-  if (d.action === "HEDGE_RESTING") {
+  // The NO ask (0.545) is ABOVE that ceiling, so completing this set would cost
+  // 0.485 + 0.545 = $1.03. Refusing is the point — it must not invent a fill.
+  if (d.action === "HEDGE_TAKER" || d.action === "HEDGE_RESTING") {
     assert.ok(
-      d.price! > 0.535 - 1e-9,
-      `resting hedge ${d.price} must be at or inside the spread, not behind the book`,
+      d.price! <= d.maxHedgePrice + 1e-9,
+      `any hedge must respect the ceiling, got ${d.price} > ${d.maxHedgePrice}`,
     );
-  } else if (d.action === "HEDGE_TAKER") {
-    assert.ok(d.price! <= 0.545 + 1e-9);
-    // The old setCap of 1.01 refused this set; the new one allows it.
-    assert.ok(d.maxSetCost >= 1.03, `maxSetCost ${d.maxSetCost} must admit a 1.03 set`);
   }
-
-  // Backstop still holds.
-  assert.ok(d.maxSetCost <= 1 + DEFAULT_HEDGE_CONFIG.hardMaxSetLossPerShare + 1e-9);
 });
 
 // ── T2: the parity identity ─────────────────────────────────────────────────
 
-test("T2 parity: ceiling = 1 - orphanBestBid, and it is the indifference point", () => {
+test("T2 parity: ceiling = min(parity, the $1 bound), and parity is indifference", () => {
+  // Ceiling = min(1 − orphanBestBid, 1 − avg). Which one binds is decided by
+  // whether the orphan is in profit: bOrph < avg (a loser, as here) ⇒ the $1
+  // rule binds; bOrph > avg (a winner) ⇒ parity binds and is tighter than $1.
   const d = decideHedge(bugScenario());
-  assert.ok(Math.abs(d.maxHedgePrice - (1 - 0.455)) < 1e-9);
+  assert.ok(
+    Math.abs(d.maxHedgePrice - Math.min(1 - 0.455, 1 - 0.485)) < 1e-9,
+    `expected min(parity, \$1 bound), got ${d.maxHedgePrice}`,
+  );
+
+  const winner = decideHedge(
+    bugScenario({ bookOrphan: book([{ price: 0.52, size: 5000 }], [{ price: 0.53, size: 5000 }]) }),
+  );
+  assert.ok(
+    Math.abs(winner.maxHedgePrice - (1 - 0.52)) < 1e-9,
+    `orphan in profit ⇒ parity binds, got ${winner.maxHedgePrice}`,
+  );
 
   // At exactly p = 1 - bOrphan the two certain branches are indifferent.
   const q = 100;
@@ -291,12 +297,14 @@ test("T9 drift: adverse tape flips wait→cross, empty tape does not penalise", 
   assert.equal(baseline.action, "HEDGE_RESTING");
   assert.equal(baseline.ev.adverseDriftPerShare, 0, "empty orphan tape ⇒ no drift charge");
 
-  // Same book, but the ORPHAN leg has been sliding for an hour.
+  // Same book, but the ORPHAN leg has been sliding — both prints must sit INSIDE
+  // the drift window (now 10 minutes, so that a sharp recent move is not divided
+  // down to nothing the way a 1-hour window did).
   const drifting = decideHedge({
     ...waitCase,
     trades: [
       ...waitCase.trades,
-      print(YES_TOK, "SELL", 0.49, 10, 59),
+      print(YES_TOK, "SELL", 0.49, 10, 9),
       print(YES_TOK, "SELL", 0.46, 10, 1),
     ],
   });
@@ -344,7 +352,10 @@ test("T11 cash-short: hedge what we can, flatten the remainder", () => {
   const d = decideHedge(
     bugScenario({
       orphan: { outcome: "YES", tokenId: YES_TOK, qty: 100, avgPrice: 0.485, ageMs: 31_000 },
-      cashUsd: 20, // 100 sh @ 0.545 needs $54.50
+      // The ask must sit UNDER the $1 ceiling (0.515) or the refusal is a price
+      // problem, not a cash one — this test is about the cash path.
+      bookMissing: book([{ price: 0.49, size: 5000 }], [{ price: 0.5, size: 5000 }]),
+      cashUsd: 20, // 100 sh @ 0.50 needs $50
     }),
   );
   assert.equal(d.action, "REDUCE");
@@ -567,8 +578,15 @@ test("hardMaxSetLossPerShare 0 ⇒ set NEVER completes above $1.00", () => {
   // default gap backstop the hedge would complete at 0.485 + 0.545 = $1.03. The
   // user's hard rule zeroes the backstop, so the ceiling collapses to 1 − avg
   // and the set can never exceed par.
-  const dflt = decideHedge(bugScenario()); // default hardMax 0.10
-  assert.ok(dflt.maxSetCost > 1.0, `default allows > $1 (${dflt.maxSetCost}) — the thing we forbid`);
+  // The DEFAULT is now the safe one — nobody inherits an over-$1 completion.
+  const dflt = decideHedge(bugScenario());
+  assert.ok(
+    dflt.maxSetCost <= 1.0 + 1e-9,
+    `the default must itself be safe, got ${dflt.maxSetCost}`,
+  );
+  // An explicit opt-in is still required to overpay (and is what the old default did).
+  const legacyOptIn = decideHedge(bugScenario(), { hardMaxSetLossPerShare: 0.1 });
+  assert.ok(legacyOptIn.maxSetCost > 1.0, "overpaying must now be an explicit choice");
 
   const d = decideHedge(bugScenario(), { hardMaxSetLossPerShare: 0 });
   assert.ok(d.maxSetCost <= 1.0 + 1e-9, `set cost must stay ≤ $1.00, got ${d.maxSetCost}`);
@@ -743,6 +761,30 @@ test("HOLD-EV: zero locked capital cannot justify merging on carry alone", () =>
     capitalCostPerDay: 0.05 / 365,
   });
   assert.equal(d.hold, true, "no carry to beat ⇒ any positive earning holds");
+});
+
+// ── minSetProfitPerShare: completions must still make money ─────────────────
+
+test("minSetProfitPerShare 0.02 ⇒ set may only complete at ≤ $0.98", () => {
+  // Same adverse scenario as T1 (YES filled 0.485, NO ask run to 0.545).
+  const breakEven = decideHedge(bugScenario(), { hardMaxSetLossPerShare: 0 });
+  assert.ok(
+    Math.abs(breakEven.maxSetCost - 1.0) < 1e-9,
+    `break-even config caps at $1.00, got ${breakEven.maxSetCost}`,
+  );
+
+  const profitable = decideHedge(bugScenario(), {
+    hardMaxSetLossPerShare: 0,
+    minSetProfitPerShare: 0.02,
+  });
+  assert.ok(
+    profitable.maxSetCost <= 0.98 + 1e-9,
+    `must require 2c of profit, got maxSetCost ${profitable.maxSetCost}`,
+  );
+  // Any completion it takes must respect the tighter ceiling.
+  if (profitable.action === "HEDGE_TAKER" || profitable.action === "HEDGE_RESTING") {
+    assert.ok(profitable.price! <= profitable.maxHedgePrice + 1e-9);
+  }
 });
 
 let failed = 0;

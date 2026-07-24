@@ -14,9 +14,25 @@ const SAMPLING_MARKETS_URL = "https://clob.polymarket.com/sampling-markets";
 // are spread across all pages — we must scan the whole set (~9k markets, ~10
 // pages) to rank correctly. MAX_PAGES caps that; pagination also self-terminates.
 const MAX_PAGES = 12;
-// The engine only ever quotes the highest-rate markets (top 25 by rate_per_day),
-// so we persist just the top payers rather than upserting all ~9k rows every sync.
-const TOP_N = 300;
+// PERSISTENCE BUDGET — deliberately unchanged at 300 rows per sync.
+//
+// The old rule persisted the SAME top 300 every 5 minutes. But the engine only
+// needs a market to be re-synced once per FRESHNESS WINDOW (6h, see freshCutoff
+// in paper-tick), and 6h / 5min = 72 syncs — so those 300 rows were being
+// rewritten 72× each while the other ~6,600 reward markets were never written at
+// all and so stayed permanently stale, invisible to entry. Measured live: 6,937
+// reward markets, only 302 fresh.
+//
+// Same budget, spread instead of repeated: a CORE slice (the best payers, which
+// must never go stale) plus a ROTATING window over the tail. Identical write
+// volume and identical network cost — the feed is already fully scanned below —
+// but within one freshness window the rotation covers 72 × ROTATE_N ≈ 10.8k
+// slots, i.e. the whole reward universe rather than 4% of it.
+const TOP_N_CORE = 150;
+const ROTATE_N = 150;
+const TOP_N = TOP_N_CORE + ROTATE_N; // rows written per sync — the DB budget
+/** Where the rotating window starts in the tail; advances each sync. */
+let rotateOffset = 0;
 const FETCH_TIMEOUT_MS = 6000;
 
 // Debounced like syncTopMarketsFromGamma: at most one real fetch / 5 min, so the
@@ -169,9 +185,21 @@ export async function syncRewardMarketsFromClob(): Promise<void> {
       cursor = res.next;
     }
 
-    // Keep only the highest-paying markets — that's all the engine selects from.
+    // Rank by pay, then spend the write budget as CORE + ROTATING (see TOP_N_CORE).
     rows.sort((a, b) => b.rewards_daily_rate - a.rewards_daily_rate);
-    const top = rows.slice(0, TOP_N);
+    const core = rows.slice(0, TOP_N_CORE);
+    const tail = rows.slice(TOP_N_CORE);
+    let rotating: typeof rows = [];
+    if (tail.length > 0) {
+      const start = rotateOffset % tail.length;
+      rotating = tail.slice(start, start + ROTATE_N);
+      // Wrap around the end of the tail so the window is always full.
+      if (rotating.length < ROTATE_N) {
+        rotating = rotating.concat(tail.slice(0, ROTATE_N - rotating.length));
+      }
+      rotateOffset = (start + ROTATE_N) % tail.length;
+    }
+    const top = core.concat(rotating);
 
     if (top.length > 0) {
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
