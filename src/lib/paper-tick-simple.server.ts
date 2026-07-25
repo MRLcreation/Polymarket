@@ -275,6 +275,12 @@ const ORPHAN_RESOLUTION_EXIT_MS = 2 * 60 * 60_000;
  *  seeds `balance_usdc` at this, and the ledger reconciliation needs the same
  *  number as its baseline. There is no seed column to read, so it lives here. */
 const PAPER_WALLET_SEED_USD = 10_000;
+// ── The two strategy modes (spec: "Two modes") ──────────────────────────────
+/** Mode A — delta-neutral 50/50. The default and the primary strategy. */
+const MODE_DELTA_NEUTRAL = "delta_neutral";
+/** Mode B — intentionally one-sided 100/0 for explicit conviction plays. Opt-in
+ *  per wallet via `strategy_settings.mode`; nothing else enables it. */
+const MODE_DIRECTIONAL = "directional";
 
 // ── SURVIVAL RULES: "never lose" as entry arithmetic ────────────────────────
 // Every realized loss in the ledger is an orphan repair (a one-leg fill that
@@ -862,6 +868,14 @@ async function runSimplePaperTickLocked(
     /** ABSOLUTE $ cap on unhedged (orphan) notional — see hedge-decision.ts. */
     maxInventoryUsd: number;
     halted: boolean;
+    /** MODE B (spec: "Directional, 100/0 — intentionally one-sided"). When true
+     *  this wallet is EXEMPT from the delta-neutral hard rule: the engine neither
+     *  posts DN pairs for it nor forces its one-sided inventory back to neutral,
+     *  because being one-sided is the point. Every CAPITAL protection still
+     *  applies (stop-loss, max inventory, daily-loss halt) — those bound losses,
+     *  they are not about hedging. Opt-in only: anything other than an explicit
+     *  `directional` mode is Mode A. */
+    directional: boolean;
   };
   const wallets: WalletCtx[] = [];
   for (const w of allPaper ?? []) {
@@ -876,6 +890,10 @@ async function runSimplePaperTickLocked(
       orderCap: Math.max(1, Number(row.order_cap ?? 200)),
       maxInventoryUsd: Number(row.max_inventory_usdc ?? DEFAULT_HEDGE_CONFIG.maxInventoryUsd),
       halted: false,
+      // Fail SAFE: only the exact opt-in string selects Mode B. Null, empty or
+      // any unrecognised value means delta-neutral, so a typo can never silently
+      // turn the hedging rules off.
+      directional: String(row.mode ?? "").trim().toLowerCase() === MODE_DIRECTIONAL,
     });
   }
   if (!wallets || wallets.length === 0) {
@@ -885,12 +903,27 @@ async function runSimplePaperTickLocked(
   const walletIds = wallets.map((w) => w.id);
   const walletById = new Map(wallets.map((w) => [w.id, w]));
 
-  // Paper phase: force any running wallet onto delta_neutral (identical config).
+  // NORMALISE the mode, do not overwrite it. This used to force EVERY running
+  // wallet to `delta_neutral` on every tick, which made Mode B (the spec's
+  // intentional 100/0 directional wallet) impossible to select — the setting was
+  // erased seconds after it was saved. Now only genuinely unset/unknown values
+  // are defaulted, so an explicit `directional` survives while a typo still
+  // lands on the safe mode.
   await sb
     .from("strategy_settings")
-    .update({ mode: "delta_neutral", updated_at: new Date().toISOString() })
+    .update({ mode: MODE_DELTA_NEUTRAL, updated_at: new Date().toISOString() })
     .in("wallet_id", walletIds)
-    .neq("mode", "delta_neutral");
+    .not("mode", "in", `("${MODE_DELTA_NEUTRAL}","${MODE_DIRECTIONAL}")`);
+
+  const directionalWallets = wallets.filter((w) => w.directional);
+  if (directionalWallets.length > 0) {
+    console.log(
+      `[simple-tick] MODE B (directional): ${directionalWallets.length} wallet(s) ` +
+        `${directionalWallets.map((w) => w.id.slice(0, 8)).join(",")} — exempt from the ` +
+        `delta-neutral rule (no DN pairs posted, one-sided inventory not force-hedged); ` +
+        `capital limits still enforced`,
+    );
+  }
 
   // ── SETTLEMENT: resolved markets redeem (winner $1.00, loser $0.00) ────────
   // Runs FIRST, before the risk gate, so realized losses can actually trip the
@@ -1622,6 +1655,17 @@ async function runSimplePaperTickLocked(
       if (!pair.yes || !pair.no) {
         const orphan = pair.yes || pair.no;
         if (!orphan || orphan.quantity <= 0) continue;
+
+        // MODE B: one-sided IS the position here, so the delta-neutral repair
+        // path must not touch it — no hedge, no profit-take, no forced flatten
+        // for the crime of being directional. Capital protections are unaffected:
+        // settlement, the daily-loss halt and the exposure/inventory caps all run
+        // outside this block and still bound the wallet.
+        if (walletById.get(walletId)?.directional) {
+          addHeld(walletId, marketId);
+          result.directionalMarkets++;
+          continue;
+        }
 
         const mkt = marketById.get(marketId);
         const missingOutcome: "YES" | "NO" = pair.yes ? "NO" : "YES";
@@ -2549,6 +2593,13 @@ async function runSimplePaperTickLocked(
 
   for (const w of wallets) {
     if (w.halted) continue;
+    // MODE B: a directional wallet is not a market maker — it must not have
+    // two-sided DN pairs posted on its behalf. Its positions come from the
+    // deliberate/conviction path, not from this reward-farming loop.
+    if (w.directional) {
+      result.skipped++;
+      continue;
+    }
     // ── ADNRE inventory governor ─────────────────────────────────────────────
     // Directional exposure past 5% of equity (WARN) stops ALL new entries;
     // past 10% (EMERGENCY) the wallet ignores rewards entirely and only
