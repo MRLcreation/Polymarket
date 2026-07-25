@@ -3037,6 +3037,26 @@ async function runSimplePaperTickLocked(
       pairRest.set(key, cur);
     }
 
+    // ── ELIGIBILITY TELEMETRY ────────────────────────────────────────────
+    // Measured root cause of "est $2k/day vs accrued ~$1": in 12h only 35
+    // accrual samples were written — resting quotes spend almost all their
+    // time silently failing one of the stages below (stale = out of band, no
+    // live book, …) and earn NOTHING while looking busy on the dashboard.
+    // This tally makes the earning funnel visible on every tick so the
+    // requote/re-centre policy can be tuned from numbers, not guesses.
+    const elig = {
+      pairs: 0,
+      earned: 0,
+      usd: 0,
+      ineligible: 0,
+      zeroShare: 0,
+      noBook: 0,
+      midExtreme: 0,
+      noRate: 0,
+      noMarket: 0,
+      violations: new Map<string, number>(),
+    };
+
     for (const pr of pairRest.values()) {
       // Score whatever is genuinely resting — TWO-sided pairs at the full rate,
       // ONE-sided leftovers (the other leg filled) at the official 1/3 rate.
@@ -3044,8 +3064,10 @@ async function runSimplePaperTickLocked(
       // real venue and silently zeroed rewards the moment one leg filled.
       if (pr.yesSize < 1e-6 && pr.noSize < 1e-6) continue;
       if (!(pr.yesPrice > 0) && !(pr.noPrice > 0)) continue;
+      elig.pairs++;
       const m = marketById.get(pr.marketId);
       if (!m) {
+        elig.noMarket++;
         // Orders resting in a market we failed to load earn NOTHING and say so
         // nowhere — this was the reason only 1 of 15 quoted markets accrued.
         console.warn(
@@ -3055,14 +3077,26 @@ async function runSimplePaperTickLocked(
         );
         continue;
       }
-      if (!m.clob_token_id_yes || !m.clob_token_id_no) continue;
+      if (!m.clob_token_id_yes || !m.clob_token_id_no) {
+        elig.noMarket++;
+        continue;
+      }
       const rate = Number(m.rewards_daily_rate ?? 0) || 0;
-      if (rate <= 0) continue;
+      if (rate <= 0) {
+        elig.noRate++;
+        continue;
+      }
       const bookY = await bookFor(m.clob_token_id_yes);
       const bookN = await bookFor(m.clob_token_id_no);
-      if (!bookY || !bookN) continue;
+      if (!bookY || !bookN) {
+        elig.noBook++;
+        continue;
+      }
       const mid = bookY.midpoint ?? (bookY.bestBid + bookY.bestAsk) / 2;
-      if (!(mid >= MID_MIN && mid <= MID_MAX)) continue;
+      if (!(mid >= MID_MIN && mid <= MID_MAX)) {
+        elig.midExtreme++;
+        continue;
+      }
       const rewardMaxSpread = Number(m.rewards_max_spread ?? 0);
       const maxSpread = rewardMaxSpread > 0 ? rewardMaxSpread : MAKER_MAX_SPREAD;
       const rewardMinSize = Number(m.rewards_min_size ?? 0);
@@ -3087,7 +3121,38 @@ async function runSimplePaperTickLocked(
         rewardsMinSize: minSize,
         mode: "delta_neutral",
       });
-      if (accr.ok && accr.usd > 0) result.rewards += 1;
+      if (accr.ok && accr.usd > 0) {
+        result.rewards += 1;
+        elig.earned++;
+        elig.usd += accr.usd;
+      } else if (accr.ok && !accr.eligible) {
+        elig.ineligible++;
+        for (const v of accr.violations ?? []) {
+          const key = String(v).slice(0, 48);
+          elig.violations.set(key, (elig.violations.get(key) ?? 0) + 1);
+        }
+      } else if (accr.ok) {
+        // Eligible but the pro-rata share rounded to zero (competing Q dwarfs ours).
+        elig.zeroShare++;
+      }
+    }
+
+    // One line per tick: the whole earning funnel. `earned/pairs` is the
+    // eligibility rate — the number the requote/re-centre policy gets tuned on.
+    if (elig.pairs > 0) {
+      const topViolations = [...elig.violations.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([v, n]) => `"${v}"×${n}`)
+        .join(" ");
+      console.log(
+        `[simple-tick] REWARD ELIGIBILITY: pairs=${elig.pairs} earned=${elig.earned} ` +
+          `($${elig.usd.toFixed(6)}) | ineligible=${elig.ineligible}` +
+          (topViolations ? ` [${topViolations}]` : "") +
+          ` zeroShare=${elig.zeroShare} noBook=${elig.noBook} midExtreme=${elig.midExtreme} ` +
+          `noRate=${elig.noRate} noMkt=${elig.noMarket} — ` +
+          `eligibility ${(elig.pairs > 0 ? (100 * elig.earned) / elig.pairs : 0).toFixed(0)}%`,
+      );
     }
   } catch (e) {
     console.warn("[simple-tick] resting reward pass skipped:", (e as Error).message);
