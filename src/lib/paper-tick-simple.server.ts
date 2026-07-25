@@ -61,6 +61,7 @@ import {
   competingQMin,
   computeQScores,
   qNormal,
+  MIN_DAILY_PAYOUT_USD,
   type QuoteSet,
   type RewardParams,
 } from "./reward-engine";
@@ -270,6 +271,10 @@ const ORPHAN_VOL_REF_SIGMA = 0.01;
  *  so the position must be closed well before it. 2h leaves room for several
  *  passive-exit attempts at cost+margin before the forced cut. */
 const ORPHAN_RESOLUTION_EXIT_MS = 2 * 60 * 60_000;
+/** Starting capital of a paper wallet — the reset in paper-trading.functions.ts
+ *  seeds `balance_usdc` at this, and the ledger reconciliation needs the same
+ *  number as its baseline. There is no seed column to read, so it lives here. */
+const PAPER_WALLET_SEED_USD = 10_000;
 
 // ── SURVIVAL RULES: "never lose" as entry arithmetic ────────────────────────
 // Every realized loss in the ledger is an orphan repair (a one-leg fill that
@@ -3174,6 +3179,77 @@ async function runSimplePaperTickLocked(
     }
   } catch (e) {
     console.warn("[simple-tick] resting reward pass skipped:", (e as Error).message);
+  }
+
+  // ── LEDGER RECONCILIATION (spec hard rule: unaccounted = $0) ─────────────
+  // Checks each wallet against its own history every tick:
+  //     cash + inventory-at-cost  ==  seed + realized P&L + rewards credited
+  // Silent accounting drift (a fill that moves cash without a position, a merge
+  // counted twice, a double settle) is invisible in P&L but makes every other
+  // measurement meaningless, so it gets a loud, standalone check. Wrapped so a
+  // reporting failure can never break a trading tick.
+  try {
+    const { reconcileLedger, rewardsCreditedFromSamples } = await import("./ledger-reconcile");
+    const [{ data: wRows }, { data: posRows }, { data: trRows }, { data: rwRows }] =
+      await Promise.all([
+        sb.from("wallets").select("id,label,balance_usdc").in("id", walletIds),
+        sb
+          .from("positions")
+          .select("wallet_id,quantity,avg_price")
+          .in("wallet_id", walletIds)
+          .eq("status", "open"),
+        sb.from("trades").select("wallet_id,pnl").in("wallet_id", walletIds).eq("paper", true),
+        sb.from("rewards").select("wallet_id,total,computed_at").in("wallet_id", walletIds),
+      ]);
+
+    const invByWallet = new Map<string, number>();
+    for (const p of posRows ?? []) {
+      const v = Number(p.quantity) * Number(p.avg_price);
+      if (Number.isFinite(v)) {
+        invByWallet.set(p.wallet_id, (invByWallet.get(p.wallet_id) ?? 0) + v);
+      }
+    }
+    const pnlByWallet = new Map<string, number>();
+    for (const t of trRows ?? []) {
+      const v = Number(t.pnl ?? 0);
+      if (Number.isFinite(v)) pnlByWallet.set(t.wallet_id, (pnlByWallet.get(t.wallet_id) ?? 0) + v);
+    }
+    // Reward samples grouped per wallet as (UTC day, usd) so the settlement rule
+    // (closed days only, each day must clear the $1 floor) can be replayed.
+    const dayKey = (iso: string) => String(iso).slice(0, 10);
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const samplesByWallet = new Map<string, { dayKey: string; usd: number }[]>();
+    for (const r of rwRows ?? []) {
+      const usd = Number(r.total ?? 0);
+      if (!Number.isFinite(usd) || usd === 0 || !r.computed_at) continue;
+      const arr = samplesByWallet.get(r.wallet_id) ?? [];
+      arr.push({ dayKey: dayKey(r.computed_at as string), usd });
+      samplesByWallet.set(r.wallet_id, arr);
+    }
+
+    const report = reconcileLedger(
+      (wRows ?? []).map((w) => ({
+        label: String(w.label ?? w.id.slice(0, 8)),
+        // Paper wallets are seeded at $10,000 by the paper reset
+        // (paper-trading.functions.ts); there is no seed column to read.
+        seedUsd: PAPER_WALLET_SEED_USD,
+        cashUsd: Number(w.balance_usdc ?? 0) || 0,
+        inventoryAtCostUsd: invByWallet.get(w.id) ?? 0,
+        realizedPnlUsd: pnlByWallet.get(w.id) ?? 0,
+        rewardsCreditedUsd: rewardsCreditedFromSamples(
+          samplesByWallet.get(w.id) ?? [],
+          todayKey,
+          MIN_DAILY_PAYOUT_USD,
+        ),
+      })),
+    );
+    if (report.wallets.length > 0) {
+      // Drift is a correctness bug, so it warns; a clean ledger logs quietly.
+      if (report.ok) console.log(`[simple-tick] ${report.summary}`);
+      else console.warn(`[simple-tick] ${report.summary}`);
+    }
+  } catch (e) {
+    console.warn("[simple-tick] ledger reconciliation skipped:", (e as Error).message);
   }
 
   // ── Inventory proof counters (funding gate: show hedged vs directional) ──
