@@ -787,6 +787,28 @@ test("minSetProfitPerShare 0.02 ⇒ set may only complete at ≤ $0.98", () => {
   }
 });
 
+// ── minProfitPerShare: the resting maker exit floors ABOVE cost ─────────────
+
+test("maker exit rests at cost + margin when minProfitPerShare is set", () => {
+  // Ask (0.51) sits below cost+margin (0.50+0.02=0.52) ⇒ the floor wins: the
+  // exit must not rest where a fill would be a break-even round trip.
+  const d = decideOrphanExit({
+    costBasis: 0.5, bestBid: 0.49, bestAsk: 0.51, tick: 0.01,
+    hardStopUsd: 0.1, restingSellExists: false, minProfitPerShare: 0.02,
+  });
+  assert.equal(d.action, "LIMIT_SELL");
+  assert.ok(d.price >= 0.52 - 1e-9, `exit must rest at ≥ cost+margin, got ${d.price}`);
+});
+
+test("minProfitPerShare defaults to 0 — historical rest-at-cost behaviour intact", () => {
+  const d = decideOrphanExit({
+    costBasis: 0.5, bestBid: 0.48, bestAsk: 0.49, tick: 0.01,
+    hardStopUsd: 0.1, restingSellExists: false,
+  });
+  assert.equal(d.action, "LIMIT_SELL");
+  assert.ok(Math.abs(d.price - 0.5) < 1e-9, `default floor is cost, got ${d.price}`);
+});
+
 let failed = 0;
 for (const t of tests) {
   try {

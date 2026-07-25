@@ -229,6 +229,10 @@ export function decideOrphanExit(opts: {
   /** Take profit into the bid once it sits at least this far ABOVE cost — clears
    *  the taker fee with margin, and only ever realizes a WIN. Default $0.005. */
   profitTakeBufferUsd?: number;
+  /** The resting maker exit (LIMIT_SELL) floors at cost + this margin per share,
+   *  so a passive fill is a real profit, not a break-even round trip. Default 0
+   *  (rest exactly at cost — the historical behaviour). */
+  minProfitPerShare?: number;
   /** Bounded-risk controls. Each is independent and inactive when omitted. */
   risk?: OrphanRiskControls;
 }): { action: OrphanExit; price: number; reason: string } {
@@ -314,8 +318,9 @@ export function decideOrphanExit(opts: {
   // at cost, or at the ask
   // if the ask is already above cost (free money). Must be a valid resting ask
   // (strictly above the current bid).
-  const floorAsk = bestAsk > 0 ? bestAsk : costBasis;
-  let sellPrice = Math.max(costBasis, floorAsk);
+  const exitFloor = costBasis + Math.max(0, opts.minProfitPerShare ?? 0);
+  const floorAsk = bestAsk > 0 ? bestAsk : exitFloor;
+  let sellPrice = Math.max(exitFloor, floorAsk);
   if (sellPrice <= bestBid) sellPrice = bestBid + tick;
 
   if (restingSellExists) {

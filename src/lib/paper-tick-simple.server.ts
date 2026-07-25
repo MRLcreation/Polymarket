@@ -251,6 +251,17 @@ const ORPHAN_MAX_HOLD_MS = 60 * 60_000;
  *  sure win + going flat beats completing the set, and removes the directional
  *  leg. Matches decideOrphanExit's profit buffer. */
 const ORPHAN_PROFIT_TAKE_BUFFER = 0.005;
+/** Paper taker fee rate — MUST match fillTakerLeg's 10 bps ledger fee, so the
+ *  profit checks price the same fee the ledger will actually charge. */
+const TAKER_FEE_RATE = 0.001;
+/** A profit-take must clear the taker fee by at least this many DOLLARS net
+ *  (spec: net_profit − fee − gas > min_profit). Blocks fee-bleed churn on
+ *  tiny clips where a 1-tick gap grosses cents. */
+const ORPHAN_MIN_NET_PROFIT_USD = 0.1;
+/** The resting maker profit-exit floors at cost + this margin per share, so a
+ *  passive exit fill is a REAL profit after fees — not a break-even round trip.
+ *  (The maker exit pays no taker fee in this model, so 1¢/sh is pure margin.) */
+const ORPHAN_EXIT_MIN_PROFIT_PER_SHARE = 0.01;
 /** Sigma at which the runaway stop tightens by the full 50%. getVolatility is a
  *  std-dev of ~2min log-returns, so 1% is already a fast book. */
 const ORPHAN_VOL_REF_SIGMA = 0.01;
@@ -1231,6 +1242,31 @@ async function runSimplePaperTickLocked(
               `[simple-tick] MAKER SELL FILL: ${fillQty} ${o.outcome} @ $${sim.price} (own limit) ` +
                 `— orphan exited at ≥ cost, no spread crossed, order ${o.id.slice(0, 8)}`,
             );
+            // COORDINATED CANCEL (profit-exit ↔ hedge race): the exit leg just
+            // filled, so the inventory this market's resting BUYs were sized
+            // against is gone (or shrunk). If the missing-side hedge bid — or a
+            // stale entry bid — filled AFTER this, it would open a brand-new
+            // one-sided position on the OTHER side: exit and hedge both "win"
+            // and we are directional again. The tick is single-threaded, so
+            // cancelling here, in the same pass, IS the atomic transition:
+            // profit exit filled → all sibling BUYs die → re-quote fresh next
+            // tick at the new mid.
+            const { data: killed } = await sb
+              .from("orders")
+              .update({ status: "Cancelled" })
+              .eq("wallet_id", o.wallet_id)
+              .eq("market_id", o.market_id)
+              .eq("paper", true)
+              .eq("side", "BUY")
+              .in("status", ["Open", "PartiallyFilled"])
+              .select("id");
+            if (killed && killed.length > 0) {
+              result.cancelled += killed.length;
+              console.log(
+                `[simple-tick] COORDINATED CANCEL: exit filled → killed ${killed.length} resting BUY(s) ` +
+                  `(hedge/entry) in market ${o.market_id.slice(0, 8)} — no counter-leg can fill after the exit`,
+              );
+            }
           } else {
             console.warn("[simple-tick] maker SELL settle failed:", r.error);
           }
@@ -1595,9 +1631,23 @@ async function runSimplePaperTickLocked(
         {
           const oBookNow = await bookFor(orphan.token_id!);
           const oCost = Number(orphan.avg_price ?? 0);
-          if (oBookNow && oBookNow.bestBid >= oCost + ORPHAN_PROFIT_TAKE_BUFFER) {
-            const bid = oBookNow.bestBid;
-            const qty = orphan.quantity;
+          // FEE-AWARE (spec: net_profit − fee > min): "profit" is what survives
+          // the taker fee in DOLLARS, not a raw price gap. A 1-tick gap on a
+          // 10-share clip grosses $0.05 and nets ~nothing — churning that is
+          // fee bleed, not profit-taking. Both tests must pass:
+          //   per-share:  bid ≥ cost + buffer   (covers fee rate many times over)
+          //   net USD:    (bid−cost)×qty − fee ≥ ORPHAN_MIN_NET_PROFIT_USD
+          const ptBid = oBookNow ? oBookNow.bestBid : 0;
+          const ptQty = orphan.quantity;
+          const ptFee = ptBid * ptQty * TAKER_FEE_RATE;
+          const ptNet = (ptBid - oCost) * ptQty - ptFee;
+          if (
+            oBookNow &&
+            ptBid >= oCost + ORPHAN_PROFIT_TAKE_BUFFER &&
+            ptNet >= ORPHAN_MIN_NET_PROFIT_USD
+          ) {
+            const bid = ptBid;
+            const qty = ptQty;
             // Cancel BOTH sides' resting orders: the filled-side BUY (stop adding)
             // and the missing-side hedge (we are no longer completing the set).
             await sb
@@ -2026,6 +2076,9 @@ async function runSimplePaperTickLocked(
           tick: tickO,
           hardStopUsd: ORPHAN_HARD_STOP,
           restingSellExists: restingSellQty >= orphan.quantity - 1e-9,
+          // Maker exit rests at cost + margin: a passive fill is a REAL profit
+          // (spec's fee-aware exit), not a break-even round trip.
+          minProfitPerShare: ORPHAN_EXIT_MIN_PROFIT_PER_SHARE,
           risk: {
             qty: orphan.quantity,
             ageMs: orphanAgeMs,
