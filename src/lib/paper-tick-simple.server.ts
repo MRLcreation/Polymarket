@@ -265,6 +265,11 @@ const ORPHAN_EXIT_MIN_PROFIT_PER_SHARE = 0.01;
 /** Sigma at which the runaway stop tightens by the full 50%. getVolatility is a
  *  std-dev of ~2min log-returns, so 1% is already a fast book. */
 const ORPHAN_VOL_REF_SIGMA = 0.01;
+/** Flatten a LONE leg once resolution is nearer than this. Settlement pays a
+ *  one-sided leg $1.00 or $0.00 — a coin flip, the opposite of delta-neutral —
+ *  so the position must be closed well before it. 2h leaves room for several
+ *  passive-exit attempts at cost+margin before the forced cut. */
+const ORPHAN_RESOLUTION_EXIT_MS = 2 * 60 * 60_000;
 
 // ── SURVIVAL RULES: "never lose" as entry arithmetic ────────────────────────
 // Every realized loss in the ledger is an orphan repair (a one-leg fill that
@@ -426,6 +431,9 @@ type MarketRow = {
   id: string;
   name: string;
   slug?: string | null;
+  /** Resolution time (Gamma endDate). Null = unknown ⇒ the orphan
+   *  resolution-proximity guard stays inactive for this market. */
+  end_date?: string | null;
   midpoint: number | null;
   /** Polymarket conditionId — the key for the public trade tape. */
   condition_id: string | null;
@@ -983,7 +991,7 @@ async function runSimplePaperTickLocked(
   const rewardCols =
     // condition_id is required to pull the market's TRADE TAPE — the only source
     // that shows what actually fills a resting order (see paper-matcher).
-    "id,name,slug,midpoint,condition_id,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size";
+    "id,name,slug,midpoint,condition_id,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size,end_date";
   const filtered = (cols: string, requireFresh: boolean) => {
     let q = sb
       .from("markets")
@@ -2089,8 +2097,18 @@ async function runSimplePaperTickLocked(
             maxUnrealizedLossUsd: MAX_SINGLE_EVENT_LOSS_USD,
             sigma: getVolatility(orphan.token_id!),
             volRefSigma: ORPHAN_VOL_REF_SIGMA,
-            // msToResolution/resolutionExitMs: left undefined until `markets`
-            // stores an end-date (Polymarket returns endDate; we don't persist it).
+            // RESOLUTION PROXIMITY — now wired (markets.end_date, migration
+            // 20260726000000). A lone leg pays $1.00 or $0.00 at settlement, so
+            // it must be flat before then. Undefined when the market has no
+            // stored end date: the guard stays inactive rather than guessing.
+            msToResolution: (() => {
+              const ed = marketById.get(marketId)?.end_date;
+              if (!ed) return undefined;
+              const t = new Date(ed).getTime();
+              if (!Number.isFinite(t)) return undefined;
+              return Math.max(0, t - Date.now());
+            })(),
+            resolutionExitMs: ORPHAN_RESOLUTION_EXIT_MS,
           },
         });
 

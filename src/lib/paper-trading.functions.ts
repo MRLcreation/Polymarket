@@ -123,6 +123,9 @@ export async function syncTopMarketsFromGamma(): Promise<void> {
       neg_risk: boolean; midpoint: number; spread: number;
       status: "Active"; strategy: "Delta Neutral";
       volume_24h: number; last_synced_at: string;
+      /** Gamma `endDate`. Null when the feed omits it — the orphan
+       *  resolution-proximity guard then stays inactive rather than guessing. */
+      end_date: string | null;
     };
     const rows: MarketRow[] = [];
     const syncedAt = new Date().toISOString();
@@ -150,12 +153,27 @@ export async function syncTopMarketsFromGamma(): Promise<void> {
         strategy: "Delta Neutral" as const,
         volume_24h: Number(m.volume24hr ?? m.volume ?? 0),
         last_synced_at: syncedAt,
+        // Only persist a date the runtime can actually parse — a malformed value
+        // must become null (guard inactive), never a bogus resolution time that
+        // would make the engine flatten legs for no reason.
+        end_date: (() => {
+          const raw = m.endDate ?? m.end_date_iso ?? null;
+          if (!raw) return null;
+          const t = new Date(String(raw));
+          return Number.isFinite(t.getTime()) ? t.toISOString() : null;
+        })(),
       });
     }
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     if (rows.length > 0) {
-      await supabaseAdmin.from("markets").upsert(rows, { onConflict: "slug" });
+      // Untyped table handle: `end_date` ships in migration
+      // 20260726000000_markets_end_date.sql and the generated Database types
+      // cannot be refreshed until it is applied. Same pattern the codebase
+      // already uses for claim_tick_lease and fill_markouts.
+      await (supabaseAdmin.from as unknown as (t: string) => any)("markets").upsert(rows, {
+        onConflict: "slug",
+      });
       console.log(`[paper-tick] synced ${rows.length} markets from ${source}`);
     } else {
       // Keep existing Active markets "fresh" so the 6h filter does not idle the bot
