@@ -53,8 +53,23 @@ export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 // the breaker and fail-fast (no network) for a cooldown so the paper engine drops
 // straight to its synthetic-book fallback; one probe request per cooldown lets it
 // auto-recover the moment the venue is reachable again.
-const CB_FAIL_THRESHOLD = 3;
-const CB_COOLDOWN_MS = 60_000;
+// MEASURED (2026-07-26): probing 30 random fresh reward markets directly gave
+// 83% ok / 13% timeout / 3% no-bids. So an individual /book call fails ~1 in 7
+// times under normal conditions — the venue is NOT down, it is just occasionally
+// slow. A tick fetches 100+ books, so at a 3-consecutive threshold the breaker
+// trips almost every tick, and each trip blinds the engine for the FULL cooldown:
+// with 60s that is 12 whole ticks with zero books → zero reward accrual. That is
+// exactly the observed pathology (35 accrual samples in 12h, all inside one
+// 2-minute window when the breaker happened to stay closed).
+//
+// The breaker must therefore distinguish "venue unreachable" from "one slow
+// request". Consecutive-failure counting already does that — it resets on ANY
+// success — the threshold was simply far too tight: at a 13% independent failure
+// rate, 10 in a row is ~1e-9, so it can only happen when the CLOB is genuinely
+// down, which is the case the breaker exists for. The cooldown is also cut so a
+// false trip costs 3 ticks instead of 12.
+const CB_FAIL_THRESHOLD = 10;
+const CB_COOLDOWN_MS = 15_000;
 let cbConsecutiveFails = 0;
 let cbOpenUntil = 0;
 
@@ -185,7 +200,8 @@ export async function getLiveMidpoint(tokenId: string): Promise<Result<number>> 
     if (!Number.isFinite(mid) || mid <= 0 || mid >= 1) {
       return { ok: false, error: `bad midpoint ${j?.mid}` };
     }
-    midCache.set(tokenId, { v: mid, exp: now + 2000 });
+    // 2s → 4s for the same reason as bookCache: one fetch per token per tick.
+    midCache.set(tokenId, { v: mid, exp: now + 4000 });
     // Record to rolling history for σ computation (M6b)
     const hist = midHistory.get(tokenId) ?? [];
     hist.push(mid);
@@ -232,7 +248,15 @@ export async function getLiveBook(tokenId: string): Promise<Result<LiveBook>> {
       spread: +(bestAsk - bestBid).toFixed(4),
       ts,
     };
-    bookCache.set(tokenId, { v: book, exp: now + 1000 });
+    // TTL raised 1s → 4s (just under the 5s tick cadence). The SAME token's book
+    // is requested by several phases in one pass — reconcile, orphan/hedge, entry
+    // and the reward-eligibility scan — so a 1s TTL made the engine re-fetch each
+    // token 3–4× per tick for no new information, multiplying the request count
+    // that trips the circuit breaker above. At 4s each token is fetched about once
+    // per tick and every later phase in that pass is free. This is not staler in
+    // practice: a tick already acts on data fetched seconds earlier by the time it
+    // reaches the hundredth market.
+    bookCache.set(tokenId, { v: book, exp: now + 4000 });
     return { ok: true, data: book };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
