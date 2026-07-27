@@ -1974,7 +1974,7 @@ async function runSimplePaperTickLocked(
             (a, h) => a + Math.max(0, Number(h.size) - Number(h.filled)),
             0,
           );
-          const needQty = +(orphan.quantity - restingQty).toFixed(2);
+          let needQty = +(orphan.quantity - restingQty).toFixed(2);
           const missBook = await bookFor(missingToken);
           const tick = await getTickSize(missingToken);
           // Cap: the PARITY ceiling (1 − orphanBestBid). The legacy ceiling was
@@ -1986,12 +1986,47 @@ async function runSimplePaperTickLocked(
           const cap =
             hedgeDecision?.maxHedgePrice ??
             SET_NEVER_LOSE_MAX - Number(orphan.avg_price ?? 0) - tick;
+          // ── STALE-HEDGE REPRICE (user directive: actively TRY to hedge) ──────
+          // A resting hedge posted before the market moved can strand far below
+          // both the current book and the (now higher) budget cap, where it can
+          // NEVER fill — the leg shows as "hedged" but is not. Live proof: an
+          // orphan NO 60 @ $0.35 had its YES hedge stuck at $0.34 while the budget
+          // allowed $0.63 and YES traded at $0.68. If we can bid materially higher
+          // and STILL keep the set ≤ budget, cancel the stale order so the fresh
+          // post below re-lists it at a fillable, still-never-lose price.
+          if (needQty < 1 && missBook && missBook.bestBid > 0 && tick > 0 && cap > 0) {
+            const topHp = (hedgeOrders ?? [])
+              .filter((h) => Number(h.size) - Number(h.filled) > 0)
+              .reduce((mx, h) => Math.max(mx, Number(h.price)), 0);
+            const fillTarget = floorToTick(Math.min(cap, missBook.bestBid), tick);
+            if (topHp > 0 && fillTarget > topHp + tick + 1e-9) {
+              await sb
+                .from("orders")
+                .update({ status: "Cancelled" })
+                .eq("wallet_id", walletId)
+                .eq("market_id", marketId)
+                .eq("paper", true)
+                .eq("side", "BUY")
+                .eq("token_id", missingToken)
+                .in("status", ["Open", "PartiallyFilled"]);
+              console.log(
+                `[simple-tick] HEDGE REPRICE (stale): BUY was @ $${topHp.toFixed(3)} → repost ~$${fillTarget.toFixed(3)} ` +
+                  `(cap $${cap.toFixed(3)}, bid $${missBook.bestBid.toFixed(3)}) — chase the fill within budget`,
+              );
+              needQty = orphan.quantity; // repost the full hedge below
+            }
+          }
+
           if (needQty >= 1) {
             if (missBook && missBook.bestBid > 0 && tick > 0) {
-              // Prefer the EV-chosen resting price; it may sit INSIDE the spread
-              // (ahead of the queue) rather than behind the whole book.
+              // PRIORITISE COMPLETING THE HEDGE (user directive) — sit at the top
+              // of the bid, capped by the never-lose budget, so any small pullback
+              // fills it. This deliberately favours getting neutral over squeezing
+              // the EV-cheapest set: the old `min(EVprice, cap)` often rested far
+              // below the book and rarely filled once the market moved. Still ≤ cap
+              // ⇒ the completed set is still ≤ $0.98 (a profit, never a loss).
               const target = floorToTick(
-                Math.min(hedgeDecision?.price ?? missBook.bestBid, cap),
+                Math.min(cap, missBook.bestBid),
                 tick,
               );
               if (target >= tick && cap > 0) {
