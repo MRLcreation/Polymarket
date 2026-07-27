@@ -248,18 +248,21 @@ const ORPHAN_HARD_STOP = 0.1;
 // (The age-based max-hold cut was removed by user directive — an orphan is never
 //  flattened merely for being old; only the per-event $ budget, the runaway stop
 //  and resolution proximity force a loss. It recovers to cost on its own clock.)
-/** A filled leg already this far ABOVE its cost is taken as PROFIT immediately —
- *  sold into the bid, hedge abandoned — rather than hedged into a +$0.02 set. A
- *  sure win + going flat beats completing the set, and removes the directional
- *  leg. Matches decideOrphanExit's profit buffer. */
-const ORPHAN_PROFIT_TAKE_BUFFER = 0.005;
+/** A filled leg this far ABOVE its cost is taken as PROFIT immediately — sold
+ *  into the bid, hedge abandoned — rather than hedged into a set. User directive:
+ *  the MOMENT a leg is profitable, grab it. Lowered 0.005 → 0.002: this is the
+ *  smallest per-share gap that is still provably net-positive AFTER the taker fee
+ *  at ANY price (fee ≤ bid×0.001 < 0.001 < 0.002), so we sell on the faintest
+ *  real profit but never into a fee-driven net loss. Matches decideOrphanExit. */
+const ORPHAN_PROFIT_TAKE_BUFFER = 0.002;
 /** Paper taker fee rate — MUST match fillTakerLeg's 10 bps ledger fee, so the
  *  profit checks price the same fee the ledger will actually charge. */
 const TAKER_FEE_RATE = 0.001;
-/** A profit-take must clear the taker fee by at least this many DOLLARS net
- *  (spec: net_profit − fee − gas > min_profit). Blocks fee-bleed churn on
- *  tiny clips where a 1-tick gap grosses cents. */
-const ORPHAN_MIN_NET_PROFIT_USD = 0.1;
+/** A profit-take must still net at least this many DOLLARS after the fee. Lowered
+ *  0.10 → 0.01 to honour "sell on ANY profit" — a 1¢ net win is taken instantly —
+ *  while a floor of one cent avoids churning a leg for a sub-cent that the fee
+ *  would erase to nothing. */
+const ORPHAN_MIN_NET_PROFIT_USD = 0.01;
 /** The resting maker profit-exit floors at cost + this margin per share, so a
  *  passive exit fill is a REAL profit after fees — not a break-even round trip.
  *  (The maker exit pays no taker fee in this model, so 1¢/sh is pure margin.) */
@@ -2164,6 +2167,8 @@ async function runSimplePaperTickLocked(
         );
         const oe = decideOrphanExit({
           costBasis,
+          // Keep the backstop profit-take in lock-step with the pre-hedge one.
+          profitTakeBufferUsd: ORPHAN_PROFIT_TAKE_BUFFER,
           bestBid: bid,
           bestAsk: book.bestAsk,
           tick: tickO,
