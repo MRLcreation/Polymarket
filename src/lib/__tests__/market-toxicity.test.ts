@@ -54,6 +54,42 @@ test("generic war/conflict news → red", () => {
   assert.equal(tierOf("Will there be a ceasefire in Gaza by August?"), "red");
 });
 
+// ── Red: the 48h-review blind spots (live events + broader geopolitical) ─────
+
+test("live speech word-count → red (was green, bled −$60 on a 243 clip)", () => {
+  assert.equal(tierOf('Will Trump say "USMCA" or "NAFTA" during Michigan speech?'), "red");
+});
+
+test("'say X 5+ times during speech' → red (was green, bled −$24)", () => {
+  assert.equal(tierOf('Will Trump say "Trump" 5+ times during Michigan speech?'), "red");
+});
+
+test("'say X during [show]' live outcome → red (was green, bled −$11)", () => {
+  assert.equal(tierOf('Will anyone say "Marriage" during House of the Dragon S3E1?'), "red");
+});
+
+test("Khamenei post-count → red (was green)", () => {
+  assert.equal(tierOf("Will Khamenei post 0-4 posts from July 24 to August 4, 2026?"), "red");
+});
+
+test("Israel airspace → red (was green, bled −$9 on a 150 clip)", () => {
+  assert.equal(tierOf("Will Israel close its airspace by August 15?"), "red");
+});
+
+test("US-Iran negotiation → red (was green, bled −$9 on a 300 clip)", () => {
+  assert.equal(tierOf("US-Iran 60 day negotiation period extended?"), "red");
+});
+
+// ── Yellow: entertainment / scheduled-event outcomes ────────────────────────
+
+test("box office → yellow (was green, bled −$8)", () => {
+  assert.equal(tierOf('Will "Minions & Monsters" win the 4th weekend box office?'), "yellow");
+});
+
+test("streaming view-count → yellow (was green, bled −$9)", () => {
+  assert.equal(tierOf("Will MrBeast's next video get less than 40 million views?"), "yellow");
+});
+
 // ── Yellow: player news / props, daily crypto ──────────────────────────────
 
 test("player-news 'Will LeBron play' → yellow", () => {
