@@ -245,8 +245,9 @@ const ORPHAN_HARD_STOP = 0.1;
 // ── Orphan bounded-risk controls ───────────────────────────────────────────
 // "Rest a sell at cost and wait" is right up to a point; past it, waiting is not
 // patience but an unbounded bet funded by idle capital. These close that gap.
-/** Past this age the orphan takes the bounded exit instead of waiting longer. */
-const ORPHAN_MAX_HOLD_MS = 60 * 60_000;
+// (The age-based max-hold cut was removed by user directive — an orphan is never
+//  flattened merely for being old; only the per-event $ budget, the runaway stop
+//  and resolution proximity force a loss. It recovers to cost on its own clock.)
 /** A filled leg already this far ABOVE its cost is taken as PROFIT immediately —
  *  sold into the bid, hedge abandoned — rather than hedged into a +$0.02 set. A
  *  sure win + going flat beats completing the set, and removes the directional
@@ -2139,7 +2140,15 @@ async function runSimplePaperTickLocked(
           risk: {
             qty: orphan.quantity,
             ageMs: orphanAgeMs,
-            maxHoldMs: ORPHAN_MAX_HOLD_MS,
+            // MAX-HOLD CUT DELIBERATELY DISABLED (user directive: never realize a
+            // loss just because a leg is old). `maxHoldMs` is left undefined so
+            // decideOrphanExit's age branch cannot fire — an orphan gets unlimited
+            // time to recover to its cost via the resting maker SELL (≥ cost).
+            // This is NOT unbounded risk: the three CATASTROPHE cuts remain — the
+            // per-event $ budget below, the runaway per-share stop, and resolution
+            // proximity — so a leg still cannot bleed past MAX_SINGLE_EVENT_LOSS_USD
+            // or ride into a 0-or-1 settlement. It only stops cutting small, stale,
+            // still-recoverable losses.
             // Cap the realized loss at the SAME per-event budget entry sized for
             // (MAX_SINGLE_EVENT_LOSS_USD): the per-share stop alone is size-blind
             // and can overshoot it on a large leg.
