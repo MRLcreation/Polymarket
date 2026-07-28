@@ -326,15 +326,17 @@ const TREND_MAX_DRIFT_FRAC = 0.75; // |drift| > 75% of the reward band = trendin
 const ORPHAN_WORST_LOSS_PER_SHARE = ORPHAN_STOP_LOSS + 0.01; // stop + flatten slip
 const STOP_GIVEN_FILL = 0.35; // prior: share of one-leg fills that end at the stop
 const SURVIVE_REPAIR_FRACTION = 0.5; // repair may eat at most half the harvest
-// Raised 10 → 15 to clear Polymarket's $1/day reward floor on more markets.
-// Measured: every quoted market had pool ≥ $454 — at a 200-share clip (=$10/0.05)
-// only high-pool markets generate enough Q to clear the floor, so ~178 fresh
-// GREEN markets paid $0 and were skipped. This lifts the green clip to 300
-// (=$15/0.05), which clears the floor down to ~$250-pool markets. The extra size
-// lands where it is SAFEST: green = tox.sizeMult 1.0, so green clips grow; red
-// (×0.15) stays ~45 sh and mostly rejected. Per-fill worst loss rises $10 → $15,
-// but the per-wallet daily_loss_limit ($500) is the unchanged aggregate backstop.
-const MAX_SINGLE_EVENT_LOSS_USD = 15;
+// CUT 15 → 5 (2026-07-28). This constant does DOUBLE duty: it sizes the entry
+// clip (surviveCap = budget×sizeMult / worstLossPerShare) AND caps the orphan
+// flatten loss (maxUnrealizedLossUsd) — a clip is sized so its worst-case cut
+// equals the budget. So lowering it shrinks BOTH the clip and the loss on any
+// fill that slips the filters. The backtest showed the residual cuts were $5–15
+// each (a fill is a near-certain loss — 0 completed sets); at $5 the same slip
+// costs ~$5, and green clips drop 300 → 100 sh (=$5/0.05), yellow 150 → 50. This
+// trades reward reach (fewer markets clear the $1/day floor) for a 3× smaller
+// bleed — the right trade while reward is ~$0.7/day and losses dominate. The
+// filters (toxicity, red-skip, vol-gate) cut fill FREQUENCY; this cuts fill COST.
+const MAX_SINGLE_EVENT_LOSS_USD = 5;
 
 // ── ADNRE — Adaptive Delta-Neutral Repricing Engine (client spec) ───────────
 // State machine per orphan: REST (hedge placed at best bid, cap-bounded) →
