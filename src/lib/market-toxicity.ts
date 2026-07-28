@@ -59,28 +59,38 @@ export const TOXICITY_TIERS: Record<ToxicityTier, { bandTargetFrac: number; size
   red: { bandTargetFrac: 0.75, sizeMult: 0.15 },
 };
 
-// Ordered rules — FIRST match wins. Politics is checked before the head-to-head
-// "vs" rule so a long-horizon "Trump vs Biden" is not mistaken for a live match.
+// Ordered rules — FIRST match wins. ORDERING IS LOAD-BEARING: the LIVE-EVENT red
+// rules run BEFORE the politics/macro green override, because a market name can
+// contain a political word yet BE a live event. "Will Leavitt say 'President' 50+
+// times during the Press Briefing" contains "President" and used to short-circuit
+// to GREEN full-size — it then bled −$12.6. The word "President" there is the
+// thing being counted in real time, not a long-horizon political question, so the
+// live-event tests must win first. Only genuinely slow political markets ("Trump
+// vs Biden election") reach the green override below.
 type Rule = { tier: ToxicityTier; test: RegExp; reason: string };
 const RULES: Rule[] = [
-  // Green override: slow, long-horizon questions even if they contain "vs"/"x"
-  // (a "Trump vs Biden" election is not a live match). Checked FIRST.
-  { tier: "green", test: /\b(election|president|senate|governor|nominee|nomination|congress|parliament|prime minister|referendum|recession|gdp|inflation|fed|rate cut|approval rating)\b/i, reason: "politics / macro / long-horizon" },
-
-  // Red: LIVE word-count / speech / broadcast markets — the SINGLE biggest miss
-  // in the 48h loss review. "Will Trump say 'USMCA' during [speech]" (−$60 on a
-  // 243-share clip) and "say 'Trump' 5+ times during [speech]" (−$24) were
-  // classified GREEN and quoted full-size close to mid. They resolve in REAL
-  // TIME as a person talks — price jumps every sentence — so a resting quote is
-  // pure adverse selection. Three shapes: an explicit count ("N times/posts"),
-  // an action tied to a live event ("say/mention/wear ... during"), and any
-  // "during (the) ... speech/debate/broadcast/ceremony".
+  // ── LIVE-EVENT reds (checked FIRST, before the politics green override) ─────
+  // Word-count / speech / broadcast markets resolve in REAL TIME as a person
+  // talks — price jumps every sentence — so a resting quote is pure adverse
+  // selection. Three shapes: an explicit count ("N times/posts"), an action tied
+  // to a live event ("say/mention/wear ... during"), and "during ... speech".
   { tier: "red", test: /\b(say|says|said|mention|mentions|tweet|tweets|post|posts|wear|wears)\b[^?]*\b\d+\+?\s*(times|posts|tweets|words)\b/i, reason: "live word-count market" },
   { tier: "red", test: /\b(say|says|said|mention|mentions|wear|wears)\b[^?]*\bduring\b/i, reason: "live in-event outcome" },
-  { tier: "red", test: /\bduring (the )?[^?]*\b(speech|debate|address|rally|remarks|briefing|press conference|presser|hearing|interview|state of the union|inauguration|broadcast|episode|livestream|stream|halftime|oscars?|grammys?|emmys?|ceremony)\b/i, reason: "live speech / broadcast" },
+  { tier: "red", test: /\bduring (the )?[^?]*\b(speech|debate|address|rally|remarks|briefing|press conference|presser|hearing|interview|state of the union|inauguration|broadcast|episode|livestream|stream|halftime|oscars?|grammys?|emmys?|ceremony|cabinet meeting|tribute)\b/i, reason: "live speech / broadcast" },
 
-  // Red: hourly / very-short "up or down" style markets.
+  // Red: hourly / very-short "up or down" style markets (also before politics —
+  // "S&P up or down" is not macro just because it names an index).
   { tier: "red", test: /\bup or down\b|\bnext hour\b|\bhourly\b|\bin the next \d+ ?(min|hour)|\bopens? (up|down)\b/i, reason: "hourly up/down (event-driven, fast)" },
+
+  // Red: turnout / vote-count THRESHOLD markets. These contain "election" but are
+  // NOT long-horizon — they resolve on the day on a headline turnout number, so
+  // they must beat the politics green override. "Clacton by-election votes
+  // 40000-50000" bled −$2.5 at GREEN size.
+  { tier: "red", test: /\bby-?election\b|\bvotes? cast\b|\bturnout\b|\bvote (count|share|margin)\b/i, reason: "turnout / vote-count threshold" },
+
+  // ── Green override: slow, long-horizon politics/macro (only AFTER the live
+  //    rules above, so a live event that merely names a politician stays red). ──
+  { tier: "green", test: /\b(election|president|senate|governor|nominee|nomination|congress|parliament|prime minister|referendum|recession|gdp|inflation|fed|rate cut|approval rating)\b/i, reason: "politics / macro / long-horizon" },
 
   // Red: named esports titles — live, fast, informed flow.
   { tier: "red", test: /\b(dota|lol|league of legends|counter-?strike|cs ?2|cs:?go|valorant|overwatch|rocket league|starcraft|mobile legends)\b/i, reason: "live esports" },
@@ -105,8 +115,14 @@ const RULES: Rule[] = [
   // bled at GREEN size here.
   { tier: "yellow", test: /\bbox office\b|\bopening weekend\b|\bweekend (gross|box)\b|\bviews\b|\bmedal\b/i, reason: "entertainment / scheduled-event outcome" },
 
-  // Red: live sports events / outcomes (fast resolution, informed flow).
-  { tier: "red", test: /\btour de france\b|\bgrand prix\b|\bmargin of victory\b|\bworld cup\b|\bsuper bowl\b|\bplayoff|\b(nba|nfl|ufc|nhl|mlb|epl)\b|\bmatch\b|\bgrand slam\b/i, reason: "live sports event / outcome" },
+  // Red: WEATHER markets — a resting quote is picked off the instant a forecast
+  // or observation updates. "Highest temperature in Shanghai be 34°C" bled −$16
+  // on a 188-share GREEN clip — the single biggest loss in this batch.
+  { tier: "red", test: /\btemperature\b|\bdegrees?\b|\b\d{1,3}\s*°\s*[cf]\b|\brainfall\b|\bsnowfall\b|\bhottest\b|\bcoldest\b|\bweather\b|\bprecipitation\b/i, reason: "weather (forecast-driven, fast)" },
+
+  // Red: live sports events / outcomes + fight/bout announcements (fast
+  // resolution, informed flow). "Ankalaev fight Ulberg next" bled at GREEN size.
+  { tier: "red", test: /\btour de france\b|\bgrand prix\b|\bmargin of victory\b|\bworld cup\b|\bsuper bowl\b|\bplayoff|\b(nba|nfl|ufc|nhl|mlb|epl)\b|\bmatch\b|\bgrand slam\b|\bfight\b|\bbout\b|\bboxing\b|\bknockout\b|\bsoloq\b|\belo\b/i, reason: "live sports / fight" },
 
   // Yellow: player news / props — react to lineups & in-game events.
   { tier: "yellow", test: /\bwill .+\b(play|start|score|win|reach|hit|record)\b/i, reason: "player news / prop" },
@@ -116,9 +132,17 @@ const RULES: Rule[] = [
 ];
 
 /**
- * Classify a market's toxicity from its name/slug. Unknown → green (calm)
- * DELIBERATELY: an unrecognised market is treated as safe-but-normal, not
- * force-skipped — coverage first, and the reward/survival gates still protect us.
+ * Classify a market's toxicity from its name/slug.
+ *
+ * Unknown → YELLOW (was green). SAFETY-FIRST DEFAULT — this is the structural fix
+ * for the recurring bleed. Every loss batch had the same shape: a market TYPE the
+ * regex did not yet know (weather, by-election turnout, AI-lab leaderboards, price
+ * "hit $X" targets, …) fell through to GREEN and was quoted at the full 300-share
+ * clip, then got picked off. Whack-a-mole on patterns never ends. Flipping the
+ * default means an UNRECOGNISED market is treated as cautious (half size, quoted
+ * deeper) instead of maximally exposed. Only markets we can POSITIVELY identify as
+ * calm/long-horizon (the politics/macro green override above) still earn the full
+ * green clip. Known-toxic patterns still escalate to red as before.
  */
 export function classifyMarketToxicity(name?: string | null, slug?: string | null): ToxicityProfile {
   const hay = `${name ?? ""} ${slug ?? ""}`;
@@ -127,5 +151,5 @@ export function classifyMarketToxicity(name?: string | null, slug?: string | nul
       return { tier: r.tier, ...TOXICITY_TIERS[r.tier], reason: r.reason };
     }
   }
-  return { tier: "green", ...TOXICITY_TIERS.green, reason: "no toxic pattern matched" };
+  return { tier: "yellow", ...TOXICITY_TIERS.yellow, reason: "unrecognised market — cautious default" };
 }

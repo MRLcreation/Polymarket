@@ -90,6 +90,30 @@ test("streaming view-count → yellow (was green, bled −$9)", () => {
   assert.equal(tierOf("Will MrBeast's next video get less than 40 million views?"), "yellow");
 });
 
+// ── The batch that bled DESPITE containing political words / new types ──────
+
+test("'say President 50+ times during briefing' → red, NOT green (bled −$12.6)", () => {
+  // Contains "President" but is a live word-count market: the live-event rules
+  // must beat the politics green override.
+  assert.equal(tierOf('Will Leavitt say "President" 50+ times during the next White House Press Briefing?'), "red");
+});
+
+test("weather / temperature → red (bled −$16 on a 188 clip)", () => {
+  assert.equal(tierOf("Will the highest temperature in Shanghai be 34°C on July 28?"), "red");
+});
+
+test("by-election turnout threshold → red, NOT green (bled −$2.5)", () => {
+  assert.equal(tierOf("Will the number of votes cast in the 2026 Clacton by-election be between 40,000-50,000?"), "red");
+});
+
+test("fight / bout announcement → red", () => {
+  assert.equal(tierOf("Will Magomed Ankalaev fight Carlos Ulberg next?"), "red");
+});
+
+test("'say X during cabinet meeting' → red", () => {
+  assert.equal(tierOf('Will Trump say "Putin" during cabinet meeting?'), "red");
+});
+
 // ── Yellow: player news / props, daily crypto ──────────────────────────────
 
 test("player-news 'Will LeBron play' → yellow", () => {
@@ -116,8 +140,10 @@ test("a truly calm dated question → green", () => {
   assert.equal(tierOf("US recession before 2027?"), "green");
 });
 
-test("unknown market defaults to green (coverage first)", () => {
-  assert.equal(tierOf("Some brand-new market with no known pattern"), "green");
+test("unknown market defaults to YELLOW (safety-first, was green)", () => {
+  // Structural fix: an unrecognised market type is cautious (half size, deeper),
+  // not maximally exposed at the full green clip.
+  assert.equal(tierOf("Some brand-new market with no known pattern"), "yellow");
 });
 
 // ── Dial values ────────────────────────────────────────────────────────────
