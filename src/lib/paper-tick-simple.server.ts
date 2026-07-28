@@ -270,6 +270,14 @@ const ORPHAN_EXIT_MIN_PROFIT_PER_SHARE = 0.01;
 /** Sigma at which the runaway stop tightens by the full 50%. getVolatility is a
  *  std-dev of ~2min log-returns, so 1% is already a fast book. */
 const ORPHAN_VOL_REF_SIGMA = 0.01;
+/** ENTRY volatility gate. The backtest proved a fill is a LOSS, not a profit
+ *  (0 completed sets over 24h — the two-sided-fill-completes-a-set path almost
+ *  never fires), so a resting quote only pays when it is NOT hit — and it is hit
+ *  precisely when the mid MOVES. Refuse to quote a market whose tick-return sigma
+ *  is above this: a moving market WILL pick off one leg and strand us. This is
+ *  the real answer to "when should it take a trade" — only when the book is calm
+ *  enough to rest without being filled. Tuned to the same 1% "fast book" line. */
+const MAX_ENTRY_VOL = 0.008;
 /** Flatten a LONE leg once resolution is nearer than this. Settlement pays a
  *  one-sided leg $1.00 or $0.00 — a coin flip, the opposite of delta-neutral —
  *  so the position must be closed well before it. 2h leaves room for several
@@ -2838,6 +2846,27 @@ async function runSimplePaperTickLocked(
           `[simple-tick] TOXICITY ${tox.tier.toUpperCase()} "${(m.name ?? "").slice(0, 36)}" — ` +
             `${tox.reason}: frac ${tox.bandTargetFrac}, size ×${tox.sizeMult}`,
         );
+      }
+
+      // ── VOLATILITY GATE: only quote a CALM book ──────────────────────────
+      // The single most important entry condition (see MAX_ENTRY_VOL). A fill is
+      // a loss, and fills happen when the mid moves, so a market that is already
+      // moving must NOT be quoted. Uses the recorded mid history; a market we have
+      // not watched long enough (vol 0, < 3 samples) is allowed through and gets
+      // re-checked every tick as its history fills in. The Apple / RKLB yellow
+      // cuts that survived the red-skip were exactly this: balanced books with a
+      // drifting mid.
+      const entryVol = Math.max(
+        getVolatility(m.clob_token_id_yes),
+        getVolatility(m.clob_token_id_no),
+      );
+      if (entryVol > MAX_ENTRY_VOL) {
+        result.skipped++;
+        console.log(
+          `[simple-tick] VOL GATE skip "${(m.name ?? "").slice(0, 36)}" — ` +
+            `tick-sigma ${entryVol.toFixed(4)} > ${MAX_ENTRY_VOL} (market is moving — would get picked off)`,
+        );
+        continue;
       }
 
       // ── L1 Market Discovery gate ─────────────────────────────────────────
