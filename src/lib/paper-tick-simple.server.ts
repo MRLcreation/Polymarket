@@ -377,7 +377,13 @@ const masterPrevObs = new Map<
  *  exactly the "continuously placing, never resting, never earning" failure. */
 const marketDefenseCooldown = new Map<string, number>(); // marketId → blocked-until ms
 const DEFENSE_COOLDOWN_MS = 30 * 60_000;
-const STOP_LOSS_COOLDOWN_MS = 60 * 60_000; // a realized stop = proven hostile
+const STOP_LOSS_COOLDOWN_MS = 60 * 60_000; // a realized stop = proven hostile (in-memory)
+/** DURABLE blacklist window written to markets.hostile_until on a realized cut.
+ *  Long enough to outlast the market's toxic episode AND any deploy/restart that
+ *  would wipe the in-memory cooldown — the bot must not re-lose in the same
+ *  market. Most toxic markets (speeches, weather, matches) resolve well within
+ *  this, so a 3-day block is effectively "never come back". */
+const HOSTILE_MARKET_COOLDOWN_MS = 3 * 24 * 60 * 60_000;
 
 /** In-process per-user lock so browser + worker + cron cannot double-tick. */
 const userTickLocks = new Map<string, Promise<unknown>>();
@@ -459,6 +465,9 @@ type MarketRow = {
   /** Resolution time (Gamma endDate). Null = unknown ⇒ the orphan
    *  resolution-proximity guard stays inactive for this market. */
   end_date?: string | null;
+  /** Self-learned blacklist: set when this market takes a realized loss-cut.
+   *  While `hostile_until > now` the entry path refuses to re-quote it. */
+  hostile_until?: string | null;
   midpoint: number | null;
   /** Polymarket conditionId — the key for the public trade tape. */
   condition_id: string | null;
@@ -1079,7 +1088,7 @@ async function runSimplePaperTickLocked(
   const rewardCols =
     // condition_id is required to pull the market's TRADE TAPE — the only source
     // that shows what actually fills a resting order (see paper-matcher).
-    "id,name,slug,midpoint,condition_id,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size,end_date";
+    "id,name,slug,midpoint,condition_id,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size,end_date,hostile_until";
   const filtered = (cols: string, requireFresh: boolean) => {
     let q = sb
       .from("markets")
@@ -2334,12 +2343,24 @@ async function runSimplePaperTickLocked(
             );
           } else {
             result.emergencyFlattens++;
-            // A realized hard-stop is the market PROVING it is hostile — stay out
-            // long enough for conditions to genuinely change.
+            // A realized stop is the market PROVING it is hostile. Block re-entry
+            // two ways: the in-memory cooldown (fast, this run) AND a DURABLE stamp
+            // in the DB (survives restarts/deploys). The in-memory map was being
+            // wiped on every deploy, so the bot kept walking back into markets it
+            // had already lost in — the persistent stamp is the real fix.
             marketDefenseCooldown.set(marketId, Date.now() + STOP_LOSS_COOLDOWN_MS);
+            if (belowCost) {
+              const until = new Date(Date.now() + HOSTILE_MARKET_COOLDOWN_MS).toISOString();
+              void (sb.from("markets") as any)
+                .update({ hostile_until: until })
+                .eq("id", marketId)
+                .then((r: { error?: { message?: string } | null }) => {
+                  if (r?.error) console.warn("[simple-tick] hostile stamp failed:", r.error.message);
+                });
+            }
             console.log(
               `[simple-tick] ORPHAN CIRCUIT-BREAKER FLATTEN: sold ${qty} ${orphan.outcome} @ $${bid.toFixed(3)} ` +
-                `cost $${costBasis.toFixed(3)}${belowCost ? " LOSS" : ""} ageMin=${Math.round(orphanAgeMs / 60000)} — ${oe.reason}`,
+                `cost $${costBasis.toFixed(3)}${belowCost ? " LOSS → market blacklisted" : ""} ageMin=${Math.round(orphanAgeMs / 60000)} — ${oe.reason}`,
             );
           }
         } else {
@@ -2763,6 +2784,17 @@ async function runSimplePaperTickLocked(
       if (available < MIN_QTY_PER_LEG) break;
       if (blocked.has(m.id)) {
         result.held++;
+        continue;
+      }
+      // DURABLE self-learned blacklist: this market took a realized loss-cut and
+      // is still inside its cooldown. Unlike the in-memory cooldown, this survives
+      // deploys/restarts — the bot never re-loses in a market it already lost in.
+      if (m.hostile_until && new Date(m.hostile_until).getTime() > Date.now()) {
+        result.skipped++;
+        console.log(
+          `[simple-tick] HOSTILE SKIP "${(m.name ?? "").slice(0, 36)}" — blacklisted until ` +
+            `${String(m.hostile_until).slice(5, 16)} (previously cut us)`,
+        );
         continue;
       }
       // blocked already includes open inventory + resting + filled-this-tick
