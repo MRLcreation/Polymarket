@@ -929,6 +929,42 @@ async function runSimplePaperTickLocked(
     );
   }
 
+  // ── RED-MARKET CLEANUP: pull resting quotes in now-toxic markets ───────────
+  // The red-skip veto in PHASE 2 stops NEW toxic entries, but pairs quoted under
+  // an older classifier are still resting and will fill → cut. The backtest found
+  // the book full of live "say X N times during [briefing]" speech markets. Cancel
+  // every UNFILLED resting BUY remainder whose market now classifies red. A leg
+  // that already filled stays a position (an orphan PHASE 1 will profit-take or
+  // exit) — we only pull the untouched quotes that would create fresh orphans.
+  try {
+    const { data: restingBuys } = await sb
+      .from("orders")
+      .select("id,market_id,size,filled")
+      .in("wallet_id", walletIds)
+      .eq("paper", true)
+      .eq("side", "BUY")
+      .in("status", ["Open", "PartiallyFilled"]);
+    const mids = [...new Set((restingBuys ?? []).map((o) => o.market_id))];
+    if (mids.length > 0) {
+      const { data: mkts } = await sb.from("markets").select("id,name,slug").in("id", mids);
+      const redIds = new Set(
+        (mkts ?? [])
+          .filter((mk) => classifyMarketToxicity(mk.name, mk.slug).tier === "red")
+          .map((mk) => mk.id),
+      );
+      const toCancel = (restingBuys ?? []).filter((o) => redIds.has(o.market_id)).map((o) => o.id);
+      if (toCancel.length > 0) {
+        await sb.from("orders").update({ status: "Cancelled" }).in("id", toCancel);
+        console.log(
+          `[simple-tick] RED CLEANUP: cancelled ${toCancel.length} resting BUY(s) across ` +
+            `${redIds.size} now-toxic market(s) — stop feeding the orphan machine`,
+        );
+      }
+    }
+  } catch (e) {
+    console.warn("[simple-tick] red cleanup skipped:", (e as Error).message);
+  }
+
   // ── SETTLEMENT: resolved markets redeem (winner $1.00, loser $0.00) ────────
   // Runs FIRST, before the risk gate, so realized losses can actually trip the
   // daily-loss halt. Without this, a losing leg just sits open forever and the
@@ -2783,6 +2819,20 @@ async function runSimplePaperTickLocked(
       // market's near-zero reward usually then trips the survival/EV gate into
       // skipping entirely — which is the right answer for the worst markets.
       const tox = classifyMarketToxicity(m.name, m.slug);
+      // HARD SKIP the RED tier — do not quote it at all. Spec: "No live in-play
+      // markets." The backtest proved these are pure adverse selection: over 24h,
+      // 0 completed sets and every one-sided fill cut at the ~$15 budget (−$71 of
+      // −$67 net came from them). Quoting them merely SMALLER was not enough — a
+      // 45-share red clip still cut ~$13, and the resting book filled up with
+      // live "say X N times during [briefing]" speech markets. If a market is
+      // toxic enough to be red, the only safe size is zero.
+      if (tox.tier === "red") {
+        result.skipped++;
+        console.log(
+          `[simple-tick] TOXICITY SKIP (red) "${(m.name ?? "").slice(0, 40)}" — ${tox.reason} (not quoted)`,
+        );
+        continue;
+      }
       if (tox.tier !== "green") {
         console.log(
           `[simple-tick] TOXICITY ${tox.tier.toUpperCase()} "${(m.name ?? "").slice(0, 36)}" — ` +
