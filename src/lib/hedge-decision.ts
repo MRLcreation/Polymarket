@@ -39,7 +39,12 @@
 // than $1.04 in normal operation — the same 4c/share the flatten path already
 // spends. `hardMaxSetLossPerShare` is a backstop for BOOK GAPS only.
 import { assessInventory, type InventoryAssessment } from "./adnre";
-import { expectedFillMinutes, flowPerMinute, tapeDrift } from "./quote-strategy";
+import { expectedFillMinutes, flowPerMinute, tapeDrift, vwapToFill } from "./quote-strategy";
+
+// Re-exported for existing importers/tests: the definition now lives in
+// quote-strategy.ts (the lower layer) so the hedgeable-size gate can share it
+// without a circular import.
+export { vwapToFill };
 import { queueAheadOf } from "./paper-matcher.server";
 import { fillProbabilities } from "@/engine/master-decision";
 import { orderScore, qNormal, REWARD_SCALING_C } from "./reward-engine";
@@ -467,23 +472,6 @@ export type HedgeDecision = {
 };
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
-
-/** VWAP to fill `qty` by walking book levels. Infinity when the side is too thin —
- *  the honest answer, and the one that stops the taker branch inventing a fill
- *  that the book cannot actually provide. */
-export function vwapToFill(levels: LiveBookRow[], qty: number): number {
-  if (!(qty > 0)) return Infinity;
-  let remaining = qty;
-  let cost = 0;
-  for (const lvl of levels) {
-    if (remaining <= 1e-9) break;
-    const take = Math.min(remaining, lvl.size);
-    cost += take * lvl.price;
-    remaining -= take;
-  }
-  if (remaining > 1e-9) return Infinity; // not enough depth to complete the clip
-  return cost / qty;
-}
 
 /**
  * Decide what to do with a one-sided (orphan) position.

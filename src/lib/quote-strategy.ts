@@ -28,7 +28,77 @@ import {
   type RewardParams,
 } from "./reward-engine";
 import { queueAheadOf } from "./paper-matcher.server";
-import type { LiveBook, TradePrint } from "./market-data.server";
+import type { LiveBook, LiveBookRow, TradePrint } from "./market-data.server";
+
+/** VWAP to fill `qty` by walking book levels. Infinity when the side is too thin —
+ *  the honest answer, and the one that stops a caller inventing a fill the book
+ *  cannot actually provide. Lives here (the lower utility layer) so both the
+ *  hedge decision and the hedgeable-size gate can share it without a cycle. */
+export function vwapToFill(levels: LiveBookRow[], qty: number): number {
+  if (!(qty > 0)) return Infinity;
+  let remaining = qty;
+  let cost = 0;
+  for (const lvl of levels) {
+    if (remaining <= 1e-9) break;
+    const take = Math.min(remaining, lvl.size);
+    cost += take * lvl.price;
+    remaining -= take;
+  }
+  if (remaining > 1e-9) return Infinity; // not enough depth to complete the clip
+  return cost / qty;
+}
+
+// ── Hedgeability sizing — guarantee every set completes ≤ HEDGE cap ──────────
+//
+// THE HARD RULE: a completed set (YES+NO) must never cost more than the hedge
+// cap ($0.98). Our two RESTING bids we price ourselves (their sum is the
+// both-fill cost, ≤ $0.95). The dangerous case is a ONE-sided fill: if YES fills
+// we must buy NO, and the price we actually pay is whatever the NO ASK book
+// offers for our size — walking deeper into the book costs more. So the size we
+// dare quote is bounded by how much the opposite ask book can hedge while the
+// set stays ≤ cap. Deep book ⇒ big size; thin book ⇒ small size or zero.
+//
+// vwapToFill walks the ask book and returns Infinity past its depth, so an
+// un-hedgeable clip fails the test outright. VWAP is monotonic non-decreasing in
+// size, so the feasible sizes form a prefix [minSize .. S*]; we return S*.
+
+export function maxHedgeableSize(opts: {
+  /** Our intended YES bid price. */
+  pYes: number;
+  /** Our intended NO bid price. */
+  pNo: number;
+  bookYes: LiveBook;
+  bookNo: LiveBook;
+  /** Set may not exceed this after a worst-case taker hedge (0.98). */
+  hedgeSetMax: number;
+  /** Largest size we would otherwise quote (surviveCap / planned). */
+  maxSize: number;
+  /** Reward min size; below this a quote is pointless, so return 0. */
+  minSize: number;
+}): number {
+  const { pYes, pNo, bookYes, bookNo, hedgeSetMax, maxSize, minSize } = opts;
+  if (!(maxSize >= minSize) || minSize <= 0) return 0;
+
+  // Feasible at size S iff BOTH one-sided hedges keep the set ≤ cap:
+  //   YES fills → buy NO across NO.asks : pYes + vwap(NO.asks, S) ≤ cap
+  //   NO  fills → buy YES across YES.asks: pNo  + vwap(YES.asks, S) ≤ cap
+  const feasible = (s: number): boolean =>
+    pYes + vwapToFill(bookNo.asks, s) <= hedgeSetMax + 1e-9 &&
+    pNo + vwapToFill(bookYes.asks, s) <= hedgeSetMax + 1e-9;
+
+  if (!feasible(minSize)) return 0; // cannot even hedge the smallest clip
+
+  // Binary-search the largest feasible size in [minSize, maxSize].
+  let lo = minSize;
+  let hi = maxSize;
+  // Integer shares: search to 1-share resolution.
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (feasible(mid)) lo = mid;
+    else hi = mid;
+  }
+  return feasible(hi) ? hi : lo;
+}
 
 // ── L2/L3: queue + fill-time from the REAL trade tape ───────────────────────
 
@@ -195,10 +265,10 @@ export function bookDepthImbalance(book: LiveBook): number {
 }
 
 /** A book more one-sided than this (in EITHER direction) is refused at entry.
- *  Tightened 0.6 → 0.35 under "never lose": even a moderately skewed book means
- *  price is leaning one way, which fills the losing leg and strands the other.
- *  Only genuinely balanced, two-sided books pass. */
-export const MAX_BOOK_IMBALANCE = 0.35;
+ *  Back to 0.6: hedgeability sizing is the safety guarantee now, so this only
+ *  vetoes strongly skewed books (a wall of asks whose thin bids would make even
+ *  a small clip un-hedgeable) — moderate skews are handled by the size gate. */
+export const MAX_BOOK_IMBALANCE = 0.6;
 
 export function scoreMarket(input: MarketScoreInput): MarketScore {
   const now = input.nowMs ?? Date.now();

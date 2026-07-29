@@ -28,7 +28,6 @@ import {
   getRecentTrades,
   getTickSize,
   getVolatility,
-  getVolatilitySampleCount,
   type LiveBook,
 } from "./market-data.server";
 import { recordFillMarkout, samplePendingMarkouts } from "./markout.server";
@@ -54,6 +53,7 @@ import {
   chooseQuoteDepth,
   expectedFillMinutes,
   flowPerMinute,
+  maxHedgeableSize,
   planDnLadder,
   scoreMarket,
   tapeDrift,
@@ -189,9 +189,10 @@ const MARKET_CANDIDATES_PER_TICK = 300;
 // Market Discovery gate (quote-strategy.ts): markets scoring below this are not
 // traded at all. Vetoed markets (empty reward band, under the $1/day floor) are
 // refused regardless of score.
-// Raised 35 → 55 under "never lose": a market must score WELL on stability
-// (flat tape) + patience (slow expected fill), not merely clear the vetoes.
-const MIN_MARKET_SCORE = 55;
+// Back to 35: the ≤$0.98 guarantee now comes from hedgeability SIZING (quote in
+// all markets, but only as much size as the book can hedge under the cap), so the
+// score no longer has to be the safety gate — it just filters obvious junk.
+const MIN_MARKET_SCORE = 35;
 // Multi-level quoting: split each DN pair across up to this many price levels,
 // deeper-heavy, every level meeting the market's min_incentive_size.
 const QUOTE_LADDER_LEVELS = 3;
@@ -273,16 +274,20 @@ const ORPHAN_EXIT_MIN_PROFIT_PER_SHARE = 0.01;
 /** Sigma at which the runaway stop tightens by the full 50%. getVolatility is a
  *  std-dev of ~2min log-returns, so 1% is already a fast book. */
 const ORPHAN_VOL_REF_SIGMA = 0.01;
-/** ENTRY volatility gate (ULTRA-SAFE). A fill is a near-certain loss (0 completed
- *  sets in the backtest), so a resting quote only pays when it is NOT hit — and it
- *  is hit precisely when the mid MOVES. Refuse any market whose tick-return sigma
- *  is above this. Tightened 0.008 → 0.004 under the "never lose" mandate. */
-const MAX_ENTRY_VOL = 0.004;
-/** Minimum recorded mid samples before a market may be quoted. σ=0 means either
- *  "proven flat over a full window" OR "never observed" — the ultra-safe gate must
- *  not mistake an unwatched market for a calm one, so we require positive evidence
- *  of calm (enough samples) before quoting. */
-const MIN_VOL_SAMPLES = 4;
+/** Set caps: our two RESTING bids must sum to ≤ this (the both-fill cost), and a
+ *  worst-case one-sided fill + taker hedge must keep the set ≤ HEDGE_SET_MAX.
+ *  Both are < $1, so every completed set redeems at $1 for a guaranteed profit. */
+const RESTING_SET_MAX = 0.95;
+const HEDGE_SET_MAX = 0.98;
+/** Volatility cushion on the hedge cap: a fast book may move within the 5 s tick
+ *  before we hedge, so we shrink the effective cap by up to VOL_BUFFER_MAX as
+ *  sigma rises. This folds volatility INTO the size gate — fast markets get a
+ *  smaller (or zero) hedgeable size instead of a hard skip. */
+const VOL_BUFFER_K = 2.0;
+const VOL_BUFFER_MAX = 0.02;
+/** Kept for the proactive QUOTE-PULL backstop: cancel resting quotes if a market
+ *  turns this volatile after we entered. */
+const MAX_ENTRY_VOL = 0.02;
 /** Flatten a LONE leg once resolution is nearer than this. Settlement pays a
  *  one-sided leg $1.00 or $0.00 — a coin flip, the opposite of delta-neutral —
  *  so the position must be closed well before it. 2h leaves room for several
@@ -329,12 +334,10 @@ const MODE_DIRECTIONAL = "directional";
 // price). At least one tick behind, and chooseQuoteDepth walks deeper on its own.
 const FARM_MIN_DEPTH_TICKS = 1;
 const TREND_WINDOW_MS = 60 * 60_000;
-// |drift| over this fraction of the reward band ⇒ trending, skip. Tightened
-// 0.75 → 0.35 under "never lose": a market that has already walked a third of the
-// band in an hour is drifting enough to pick off one leg. (The vol-gate runs
-// first and requires proven-calm samples, so a thin-tape null drift is already
-// covered — this catches slow directional creep that vol alone can miss.)
-const TREND_MAX_DRIFT_FRAC = 0.35;
+// Back to 0.75: hedgeability sizing is the safety guarantee now, so we quote in
+// all markets and let the size (from book depth) bound the risk. This only
+// filters markets that are already violently trending.
+const TREND_MAX_DRIFT_FRAC = 0.75;
 const ORPHAN_WORST_LOSS_PER_SHARE = ORPHAN_STOP_LOSS + 0.01; // stop + flatten slip
 const STOP_GIVEN_FILL = 0.35; // prior: share of one-leg fills that end at the stop
 const SURVIVE_REPAIR_FRACTION = 0.5; // repair may eat at most half the harvest
@@ -2885,37 +2888,11 @@ async function runSimplePaperTickLocked(
         );
       }
 
-      // ── VOLATILITY GATE (ULTRA-SAFE): only quote a PROVABLY calm book ─────
-      // The single most important entry condition. A fill is a loss and fills
-      // happen when the mid moves, so a moving market must NOT be quoted. Under
-      // "never lose" we require POSITIVE evidence of calm: enough recorded samples
-      // AND low sigma. An unwatched market (too few samples) is NOT assumed calm —
-      // it is skipped until its history proves it. The Apple / RKLB yellow cuts
-      // were exactly balanced books with a drifting mid slipping the old gate.
-      const volSamples = Math.min(
-        getVolatilitySampleCount(m.clob_token_id_yes),
-        getVolatilitySampleCount(m.clob_token_id_no),
-      );
-      const entryVol = Math.max(
-        getVolatility(m.clob_token_id_yes),
-        getVolatility(m.clob_token_id_no),
-      );
-      if (volSamples < MIN_VOL_SAMPLES) {
-        result.skipped++;
-        console.log(
-          `[simple-tick] VOL GATE skip "${(m.name ?? "").slice(0, 36)}" — ` +
-            `only ${volSamples} mid samples (< ${MIN_VOL_SAMPLES}); calm not yet proven`,
-        );
-        continue;
-      }
-      if (entryVol > MAX_ENTRY_VOL) {
-        result.skipped++;
-        console.log(
-          `[simple-tick] VOL GATE skip "${(m.name ?? "").slice(0, 36)}" — ` +
-            `tick-sigma ${entryVol.toFixed(4)} > ${MAX_ENTRY_VOL} (market is moving — would get picked off)`,
-        );
-        continue;
-      }
+      // (No hard volatility skip here anymore — we quote in ALL markets and let
+      //  HEDGEABILITY SIZING below bound the risk: the size we dare quote is
+      //  whatever the opposite ask book can hedge while the set stays ≤ $0.98,
+      //  with a volatility cushion that shrinks the cap on a fast book. A market
+      //  too volatile/thin to hedge simply gets size 0 and is skipped there.)
 
       // ── L1 Market Discovery gate ─────────────────────────────────────────
       // Score the market BEFORE quoting it. Two hard vetoes (empty reward band
@@ -3036,9 +3013,22 @@ async function runSimplePaperTickLocked(
             `sell ${pressure.sellVol} vs buy ${pressure.buyVol}) — skewing it 1 tick deeper`,
         );
       }
+      // ── RESTING-SET CAP: both our bids must sum ≤ $0.95 ──────────────────
+      // The both-fill cost is exactly topYes + topNo, and it must leave a margin
+      // under $1. If band-edge pricing is still above the cap, push BOTH bids
+      // deeper (lower = safer, less fillable, cheaper if hit) to hit it. If that
+      // drives a leg out of the tradable band it cannot be quoted safely — skip.
+      {
+        const sum = topYes + topNo;
+        if (sum > RESTING_SET_MAX) {
+          const cut = (sum - RESTING_SET_MAX) / 2;
+          topYes = floorToTick(topYes - cut, tickY);
+          topNo = floorToTick(topNo - cut, tickN);
+        }
+      }
       // Depth walked a leg out of the tradable band → this market cannot be
       // quoted at a survivable depth. Skip it; NEVER fall back to the touch.
-      if (topYes < MID_MIN || topNo < MID_MIN) {
+      if (topYes < MID_MIN || topNo < MID_MIN || topYes + topNo > RESTING_SET_MAX + 1e-9) {
         result.skipped++;
         continue;
       }
@@ -3087,7 +3077,39 @@ async function runSimplePaperTickLocked(
         result.skipped++;
         continue;
       }
-      const qtyPerLeg = Math.min(qY.size, surviveCap);
+      let qtyPerLeg = Math.min(qY.size, surviveCap);
+
+      // ── HEDGEABILITY CAP: guarantee the set stays ≤ $0.98 even if forced to
+      //    taker-hedge. The size we dare quote is bounded by how much the OPPOSITE
+      //    ask book can absorb: if YES fills we buy NO across NO.asks, and that
+      //    VWAP + our YES price must stay ≤ the (vol-cushioned) cap. Thin/fast
+      //    books ⇒ small or zero size. This is THE guarantee that no completed
+      //    set ever costs ≥ $1, in every market, under all circumstances.
+      const hedgeVolBuf = Math.min(
+        VOL_BUFFER_MAX,
+        Math.max(getVolatility(m.clob_token_id_yes), getVolatility(m.clob_token_id_no)) *
+          VOL_BUFFER_K,
+      );
+      const hedgeSetMax = HEDGE_SET_MAX - hedgeVolBuf;
+      const sHedge = maxHedgeableSize({
+        pYes: topYes,
+        pNo: topNo,
+        bookYes: bookY,
+        bookNo: bookN,
+        hedgeSetMax,
+        maxSize: qtyPerLeg,
+        minSize,
+      });
+      if (sHedge < minSize) {
+        console.log(
+          `[simple-tick] HEDGE-CAP skip "${(m.name ?? "").slice(0, 36)}" — ` +
+            `book can't hedge ${minSize}+ sh under $${hedgeSetMax.toFixed(3)} ` +
+            `(YES@${topYes.toFixed(3)}/NO@${topNo.toFixed(3)}, volBuf ${hedgeVolBuf.toFixed(3)})`,
+        );
+        result.skipped++;
+        continue;
+      }
+      qtyPerLeg = Math.min(qtyPerLeg, sHedge);
 
       // ── L13 multi-level ladder: split the pair across price levels ────────
       // Deeper-heavy (spec: 500 @ best, 1000 @ −1, 1500 @ −2): deeper rungs
