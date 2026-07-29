@@ -54,9 +54,13 @@ export const TOXICITY_TIERS: Record<ToxicityTier, { bandTargetFrac: number; size
   // wider cushion before an orphan can no longer complete under $1, at the cost
   // of a modestly lower per-minute reward score (still eligible, still inside the
   // band). Yellow/Red stay DEEPER — toxicity is concentrated there.
-  green: { bandTargetFrac: 0.4, sizeMult: 1.0 },
-  yellow: { bandTargetFrac: 0.6, sizeMult: 0.5 },
-  red: { bandTargetFrac: 0.75, sizeMult: 0.15 },
+  // Fracs pushed DEEPER (green 0.4→0.6, yellow 0.6→0.75, red 0.75→0.85) under the
+  // "never lose" mandate: rest near the FAR edge of the reward band so a fill
+  // needs a large move, not a small one. Still reward-eligible (inside the band),
+  // just a lower per-minute score — the accepted trade for near-zero fills.
+  green: { bandTargetFrac: 0.6, sizeMult: 1.0 },
+  yellow: { bandTargetFrac: 0.75, sizeMult: 0.5 },
+  red: { bandTargetFrac: 0.85, sizeMult: 0.15 },
 };
 
 // Ordered rules — FIRST match wins. ORDERING IS LOAD-BEARING: the LIVE-EVENT red

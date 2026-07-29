@@ -195,10 +195,10 @@ export function bookDepthImbalance(book: LiveBook): number {
 }
 
 /** A book more one-sided than this (in EITHER direction) is refused at entry.
- *  0.6 vetoes only strongly skewed books — e.g. the −0.74 Israel×Iran ceasefire
- *  book whose thin bids + wall of asks forced a $1.065 hedge completion — while
- *  leaving ordinary two-sided markets untouched. */
-export const MAX_BOOK_IMBALANCE = 0.6;
+ *  Tightened 0.6 → 0.35 under "never lose": even a moderately skewed book means
+ *  price is leaning one way, which fills the losing leg and strands the other.
+ *  Only genuinely balanced, two-sided books pass. */
+export const MAX_BOOK_IMBALANCE = 0.35;
 
 export function scoreMarket(input: MarketScoreInput): MarketScore {
   const now = input.nowMs ?? Date.now();

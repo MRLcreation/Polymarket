@@ -19,6 +19,14 @@ const tickCache = new Map<string, CacheRow<number>>();
 const SIGMA_WINDOW = 24; // ~2 min of data at one fetch per 5 s
 const midHistory = new Map<string, number[]>();
 
+/** How many midpoint samples we have recorded for a token. Lets callers tell
+ *  "proven calm" (σ≈0 from a full window) apart from "never observed" (σ=0
+ *  because there is no history yet) — the ultra-safe entry gate must not treat
+ *  an unwatched market as calm. */
+export function getVolatilitySampleCount(tokenId: string): number {
+  return midHistory.get(tokenId)?.length ?? 0;
+}
+
 /** σ (annualised-style) for a token based on recent midpoint samples. */
 export function getVolatility(tokenId: string): number {
   const hist = midHistory.get(tokenId);

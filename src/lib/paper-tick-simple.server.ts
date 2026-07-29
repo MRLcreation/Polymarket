@@ -28,6 +28,7 @@ import {
   getRecentTrades,
   getTickSize,
   getVolatility,
+  getVolatilitySampleCount,
   type LiveBook,
 } from "./market-data.server";
 import { recordFillMarkout, samplePendingMarkouts } from "./markout.server";
@@ -188,7 +189,9 @@ const MARKET_CANDIDATES_PER_TICK = 300;
 // Market Discovery gate (quote-strategy.ts): markets scoring below this are not
 // traded at all. Vetoed markets (empty reward band, under the $1/day floor) are
 // refused regardless of score.
-const MIN_MARKET_SCORE = 35;
+// Raised 35 → 55 under "never lose": a market must score WELL on stability
+// (flat tape) + patience (slow expected fill), not merely clear the vetoes.
+const MIN_MARKET_SCORE = 55;
 // Multi-level quoting: split each DN pair across up to this many price levels,
 // deeper-heavy, every level meeting the market's min_incentive_size.
 const QUOTE_LADDER_LEVELS = 3;
@@ -270,14 +273,16 @@ const ORPHAN_EXIT_MIN_PROFIT_PER_SHARE = 0.01;
 /** Sigma at which the runaway stop tightens by the full 50%. getVolatility is a
  *  std-dev of ~2min log-returns, so 1% is already a fast book. */
 const ORPHAN_VOL_REF_SIGMA = 0.01;
-/** ENTRY volatility gate. The backtest proved a fill is a LOSS, not a profit
- *  (0 completed sets over 24h — the two-sided-fill-completes-a-set path almost
- *  never fires), so a resting quote only pays when it is NOT hit — and it is hit
- *  precisely when the mid MOVES. Refuse to quote a market whose tick-return sigma
- *  is above this: a moving market WILL pick off one leg and strand us. This is
- *  the real answer to "when should it take a trade" — only when the book is calm
- *  enough to rest without being filled. Tuned to the same 1% "fast book" line. */
-const MAX_ENTRY_VOL = 0.008;
+/** ENTRY volatility gate (ULTRA-SAFE). A fill is a near-certain loss (0 completed
+ *  sets in the backtest), so a resting quote only pays when it is NOT hit — and it
+ *  is hit precisely when the mid MOVES. Refuse any market whose tick-return sigma
+ *  is above this. Tightened 0.008 → 0.004 under the "never lose" mandate. */
+const MAX_ENTRY_VOL = 0.004;
+/** Minimum recorded mid samples before a market may be quoted. σ=0 means either
+ *  "proven flat over a full window" OR "never observed" — the ultra-safe gate must
+ *  not mistake an unwatched market for a calm one, so we require positive evidence
+ *  of calm (enough samples) before quoting. */
+const MIN_VOL_SAMPLES = 4;
 /** Flatten a LONE leg once resolution is nearer than this. Settlement pays a
  *  one-sided leg $1.00 or $0.00 — a coin flip, the opposite of delta-neutral —
  *  so the position must be closed well before it. 2h leaves room for several
@@ -320,9 +325,16 @@ const MODE_DIRECTIONAL = "directional";
 // least one tick behind an anchor that was itself already pinned to the best
 // bid — compounding into orders that scored zero. chooseQuoteDepth still walks
 // deeper on its own whenever measured fill risk outweighs the reward.
-const FARM_MIN_DEPTH_TICKS = 0;
+// 0 → 1 under "never lose": NEVER quote at the touch (the most fillable eligible
+// price). At least one tick behind, and chooseQuoteDepth walks deeper on its own.
+const FARM_MIN_DEPTH_TICKS = 1;
 const TREND_WINDOW_MS = 60 * 60_000;
-const TREND_MAX_DRIFT_FRAC = 0.75; // |drift| > 75% of the reward band = trending
+// |drift| over this fraction of the reward band ⇒ trending, skip. Tightened
+// 0.75 → 0.35 under "never lose": a market that has already walked a third of the
+// band in an hour is drifting enough to pick off one leg. (The vol-gate runs
+// first and requires proven-calm samples, so a thin-tape null drift is already
+// covered — this catches slow directional creep that vol alone can miss.)
+const TREND_MAX_DRIFT_FRAC = 0.35;
 const ORPHAN_WORST_LOSS_PER_SHARE = ORPHAN_STOP_LOSS + 0.01; // stop + flatten slip
 const STOP_GIVEN_FILL = 0.35; // prior: share of one-leg fills that end at the stop
 const SURVIVE_REPAIR_FRACTION = 0.5; // repair may eat at most half the harvest
@@ -378,12 +390,6 @@ const masterPrevObs = new Map<
 const marketDefenseCooldown = new Map<string, number>(); // marketId → blocked-until ms
 const DEFENSE_COOLDOWN_MS = 30 * 60_000;
 const STOP_LOSS_COOLDOWN_MS = 60 * 60_000; // a realized stop = proven hostile (in-memory)
-/** DURABLE blacklist window written to markets.hostile_until on a realized cut.
- *  Long enough to outlast the market's toxic episode AND any deploy/restart that
- *  would wipe the in-memory cooldown — the bot must not re-lose in the same
- *  market. Most toxic markets (speeches, weather, matches) resolve well within
- *  this, so a 3-day block is effectively "never come back". */
-const HOSTILE_MARKET_COOLDOWN_MS = 3 * 24 * 60 * 60_000;
 
 /** In-process per-user lock so browser + worker + cron cannot double-tick. */
 const userTickLocks = new Map<string, Promise<unknown>>();
@@ -465,9 +471,6 @@ type MarketRow = {
   /** Resolution time (Gamma endDate). Null = unknown ⇒ the orphan
    *  resolution-proximity guard stays inactive for this market. */
   end_date?: string | null;
-  /** Self-learned blacklist: set when this market takes a realized loss-cut.
-   *  While `hostile_until > now` the entry path refuses to re-quote it. */
-  hostile_until?: string | null;
   midpoint: number | null;
   /** Polymarket conditionId — the key for the public trade tape. */
   condition_id: string | null;
@@ -948,13 +951,16 @@ async function runSimplePaperTickLocked(
     );
   }
 
-  // ── RED-MARKET CLEANUP: pull resting quotes in now-toxic markets ───────────
-  // The red-skip veto in PHASE 2 stops NEW toxic entries, but pairs quoted under
-  // an older classifier are still resting and will fill → cut. The backtest found
-  // the book full of live "say X N times during [briefing]" speech markets. Cancel
-  // every UNFILLED resting BUY remainder whose market now classifies red. A leg
-  // that already filled stays a position (an orphan PHASE 1 will profit-take or
-  // exit) — we only pull the untouched quotes that would create fresh orphans.
+  // ── PROACTIVE QUOTE PULL: cancel resting quotes in markets that TURNED ─────
+  // A market can pass the calm entry gate, then start moving AFTER we rest. The
+  // entry gate can't help then — but leaving the quote there is a near-certain
+  // one-sided fill → cut. Every tick, re-judge each market we have UNFILLED
+  // resting BUYs in and cancel them if it is now hostile: classified RED, or its
+  // tick-return sigma has risen above MAX_ENTRY_VOL. This prevents the loss
+  // BEFORE it happens — the proactive replacement for the (removed) reactive
+  // hostile blacklist. A leg that already filled stays a position for PHASE 1's
+  // never-lose exit; we only pull the untouched quotes. Volatility comes from the
+  // in-memory midHistory, so this adds no network round-trips.
   try {
     const { data: restingBuys } = await sb
       .from("orders")
@@ -965,23 +971,40 @@ async function runSimplePaperTickLocked(
       .in("status", ["Open", "PartiallyFilled"]);
     const mids = [...new Set((restingBuys ?? []).map((o) => o.market_id))];
     if (mids.length > 0) {
-      const { data: mkts } = await sb.from("markets").select("id,name,slug").in("id", mids);
-      const redIds = new Set(
-        (mkts ?? [])
-          .filter((mk) => classifyMarketToxicity(mk.name, mk.slug).tier === "red")
-          .map((mk) => mk.id),
-      );
-      const toCancel = (restingBuys ?? []).filter((o) => redIds.has(o.market_id)).map((o) => o.id);
+      const { data: mkts } = await sb
+        .from("markets")
+        .select("id,name,slug,clob_token_id_yes,clob_token_id_no")
+        .in("id", mids);
+      const hostileIds = new Set<string>();
+      const reasonById = new Map<string, string>();
+      for (const mk of mkts ?? []) {
+        if (classifyMarketToxicity(mk.name, mk.slug).tier === "red") {
+          hostileIds.add(mk.id);
+          reasonById.set(mk.id, "now RED");
+          continue;
+        }
+        const v = Math.max(
+          mk.clob_token_id_yes ? getVolatility(mk.clob_token_id_yes) : 0,
+          mk.clob_token_id_no ? getVolatility(mk.clob_token_id_no) : 0,
+        );
+        if (v > MAX_ENTRY_VOL) {
+          hostileIds.add(mk.id);
+          reasonById.set(mk.id, `sigma ${v.toFixed(4)} > ${MAX_ENTRY_VOL}`);
+        }
+      }
+      const toCancel = (restingBuys ?? [])
+        .filter((o) => hostileIds.has(o.market_id))
+        .map((o) => o.id);
       if (toCancel.length > 0) {
         await sb.from("orders").update({ status: "Cancelled" }).in("id", toCancel);
         console.log(
-          `[simple-tick] RED CLEANUP: cancelled ${toCancel.length} resting BUY(s) across ` +
-            `${redIds.size} now-toxic market(s) — stop feeding the orphan machine`,
+          `[simple-tick] QUOTE PULL: cancelled ${toCancel.length} resting BUY(s) across ` +
+            `${hostileIds.size} market(s) that turned hostile — pulled before they filled`,
         );
       }
     }
   } catch (e) {
-    console.warn("[simple-tick] red cleanup skipped:", (e as Error).message);
+    console.warn("[simple-tick] quote-pull pass skipped:", (e as Error).message);
   }
 
   // ── SETTLEMENT: resolved markets redeem (winner $1.00, loser $0.00) ────────
@@ -1088,7 +1111,7 @@ async function runSimplePaperTickLocked(
   const rewardCols =
     // condition_id is required to pull the market's TRADE TAPE — the only source
     // that shows what actually fills a resting order (see paper-matcher).
-    "id,name,slug,midpoint,condition_id,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size,end_date,hostile_until";
+    "id,name,slug,midpoint,condition_id,clob_token_id_yes,clob_token_id_no,volume_24h,rewards_daily_rate,rewards_max_spread,rewards_min_size,end_date";
   const filtered = (cols: string, requireFresh: boolean) => {
     let q = sb
       .from("markets")
@@ -2349,18 +2372,9 @@ async function runSimplePaperTickLocked(
             // wiped on every deploy, so the bot kept walking back into markets it
             // had already lost in — the persistent stamp is the real fix.
             marketDefenseCooldown.set(marketId, Date.now() + STOP_LOSS_COOLDOWN_MS);
-            if (belowCost) {
-              const until = new Date(Date.now() + HOSTILE_MARKET_COOLDOWN_MS).toISOString();
-              void (sb.from("markets") as any)
-                .update({ hostile_until: until })
-                .eq("id", marketId)
-                .then((r: { error?: { message?: string } | null }) => {
-                  if (r?.error) console.warn("[simple-tick] hostile stamp failed:", r.error.message);
-                });
-            }
             console.log(
               `[simple-tick] ORPHAN CIRCUIT-BREAKER FLATTEN: sold ${qty} ${orphan.outcome} @ $${bid.toFixed(3)} ` +
-                `cost $${costBasis.toFixed(3)}${belowCost ? " LOSS → market blacklisted" : ""} ageMin=${Math.round(orphanAgeMs / 60000)} — ${oe.reason}`,
+                `cost $${costBasis.toFixed(3)}${belowCost ? " LOSS" : ""} ageMin=${Math.round(orphanAgeMs / 60000)} — ${oe.reason}`,
             );
           }
         } else {
@@ -2786,17 +2800,6 @@ async function runSimplePaperTickLocked(
         result.held++;
         continue;
       }
-      // DURABLE self-learned blacklist: this market took a realized loss-cut and
-      // is still inside its cooldown. Unlike the in-memory cooldown, this survives
-      // deploys/restarts — the bot never re-loses in a market it already lost in.
-      if (m.hostile_until && new Date(m.hostile_until).getTime() > Date.now()) {
-        result.skipped++;
-        console.log(
-          `[simple-tick] HOSTILE SKIP "${(m.name ?? "").slice(0, 36)}" — blacklisted until ` +
-            `${String(m.hostile_until).slice(5, 16)} (previously cut us)`,
-        );
-        continue;
-      }
       // blocked already includes open inventory + resting + filled-this-tick
       // (rebuilt after Phase 0). Avoid per-market DB round-trips (tick timeout).
       if (!m.clob_token_id_yes || !m.clob_token_id_no) continue;
@@ -2882,18 +2885,29 @@ async function runSimplePaperTickLocked(
         );
       }
 
-      // ── VOLATILITY GATE: only quote a CALM book ──────────────────────────
-      // The single most important entry condition (see MAX_ENTRY_VOL). A fill is
-      // a loss, and fills happen when the mid moves, so a market that is already
-      // moving must NOT be quoted. Uses the recorded mid history; a market we have
-      // not watched long enough (vol 0, < 3 samples) is allowed through and gets
-      // re-checked every tick as its history fills in. The Apple / RKLB yellow
-      // cuts that survived the red-skip were exactly this: balanced books with a
-      // drifting mid.
+      // ── VOLATILITY GATE (ULTRA-SAFE): only quote a PROVABLY calm book ─────
+      // The single most important entry condition. A fill is a loss and fills
+      // happen when the mid moves, so a moving market must NOT be quoted. Under
+      // "never lose" we require POSITIVE evidence of calm: enough recorded samples
+      // AND low sigma. An unwatched market (too few samples) is NOT assumed calm —
+      // it is skipped until its history proves it. The Apple / RKLB yellow cuts
+      // were exactly balanced books with a drifting mid slipping the old gate.
+      const volSamples = Math.min(
+        getVolatilitySampleCount(m.clob_token_id_yes),
+        getVolatilitySampleCount(m.clob_token_id_no),
+      );
       const entryVol = Math.max(
         getVolatility(m.clob_token_id_yes),
         getVolatility(m.clob_token_id_no),
       );
+      if (volSamples < MIN_VOL_SAMPLES) {
+        result.skipped++;
+        console.log(
+          `[simple-tick] VOL GATE skip "${(m.name ?? "").slice(0, 36)}" — ` +
+            `only ${volSamples} mid samples (< ${MIN_VOL_SAMPLES}); calm not yet proven`,
+        );
+        continue;
+      }
       if (entryVol > MAX_ENTRY_VOL) {
         result.skipped++;
         console.log(
