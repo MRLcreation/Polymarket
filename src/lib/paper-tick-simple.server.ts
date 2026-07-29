@@ -288,6 +288,17 @@ const VOL_BUFFER_MAX = 0.02;
 /** Kept for the proactive QUOTE-PULL backstop: cancel resting quotes if a market
  *  turns this volatile after we entered. */
 const MAX_ENTRY_VOL = 0.02;
+/** TIER B — "rest only, never fill". Markets that can't be filled safely (a fill
+ *  can't be taker-hedged ≤ $0.98) OR are under the per-market reward floor are NOT
+ *  skipped: we post a small two-sided quote purely to earn resting-liquidity
+ *  reward (which aggregates per-wallet toward the $1/day payout) and cancel it the
+ *  instant the market approaches a fill. Never completes a set → no set-cost risk. */
+const TIER_B_SIZE_MULT = 1; // × minSize — deliberately tiny; a rare gap-fill is cheap
+/** PHASE 3 cancel-before-fill: pull a restB- quote once the best bid has come
+ *  within this price margin of our resting bid — the market has moved toward us
+ *  and a fill is imminent. A Tier-B quote rests ~2-3¢ below the touch, so 1.5¢
+ *  triggers only when the market has genuinely closed most of that gap. */
+const IMMINENT_FILL_MARGIN = 0.015;
 /** Flatten a LONE leg once resolution is nearer than this. Settlement pays a
  *  one-sided leg $1.00 or $0.00 — a coin flip, the opposite of delta-neutral —
  *  so the position must be closed well before it. 2h leaves room for several
@@ -2910,14 +2921,19 @@ async function runSimplePaperTickLocked(
         yesTokenId: m.clob_token_id_yes,
         plannedShares: Math.max(minSize, Math.floor(plannedNotional)),
       });
-      if (mq.veto || mq.score < MIN_MARKET_SCORE) {
-        console.log(
-          `[simple-tick] MARKET GATE skip "${(m.name ?? "").slice(0, 36)}" — ` +
-            (mq.veto ?? `score ${mq.score} < ${MIN_MARKET_SCORE}`),
-        );
+      // Hard vetoes (no pool/band, degenerate, ONE-SIDED book, empty band) skip
+      // entirely — those are broken/dangerous books, unsafe even to rest in. But
+      // the $1/day-floor veto and a merely-low score do NOT skip: they route the
+      // market to TIER B (rest-only), which still earns reward that aggregates
+      // per-wallet. underFloor carries that decision to the tier-routing below.
+      const isFloorVeto = !!mq.veto && mq.veto.includes("/day floor");
+      let underFloor = false;
+      if (mq.veto && !isFloorVeto) {
+        console.log(`[simple-tick] MARKET GATE skip "${(m.name ?? "").slice(0, 36)}" — ${mq.veto}`);
         result.skipped++;
         continue;
       }
+      if (isFloorVeto || mq.score < MIN_MARKET_SCORE) underFloor = true;
 
       // ── TREND GATE: never quote a book that is visibly on the move ────────
       // A DN pair in a trending market fills exactly one leg — the falling one.
@@ -3040,10 +3056,86 @@ async function runSimplePaperTickLocked(
         );
       }
 
-      // ── SURVIVAL GATE: rewards must provably dominate repair costs ────────
-      // Both reward and repair scale ~linearly with size here, so this ratio is
-      // a property of the MARKET at this depth, not of our size: if it fails,
-      // no sizing can fix it — walk away.
+      // ── HEDGEABLE SIZE (the ≤ $0.98 guarantee) — computed BEFORE the fill-side
+      //    gates so an un-hedgeable / under-floor market can be ROUTED to Tier B
+      //    (rest-only) instead of skipped. Size is bounded by how much the
+      //    OPPOSITE ask book can absorb: if YES fills we buy NO across NO.asks,
+      //    and that VWAP + our YES price must stay ≤ the (vol-cushioned) cap.
+      const eventLossBudget = MAX_SINGLE_EVENT_LOSS_USD * tox.sizeMult;
+      const surviveCap = Math.floor(eventLossBudget / ORPHAN_WORST_LOSS_PER_SHARE);
+      const hedgeVolBuf = Math.min(
+        VOL_BUFFER_MAX,
+        Math.max(getVolatility(m.clob_token_id_yes), getVolatility(m.clob_token_id_no)) *
+          VOL_BUFFER_K,
+      );
+      const hedgeSetMax = HEDGE_SET_MAX - hedgeVolBuf;
+      const sHedge = maxHedgeableSize({
+        pYes: topYes,
+        pNo: topNo,
+        bookYes: bookY,
+        bookNo: bookN,
+        hedgeSetMax,
+        maxSize: Math.max(minSize, Math.min(qY.size, surviveCap)),
+        minSize,
+      });
+
+      // ── TIER ROUTING ─────────────────────────────────────────────────────
+      // Tier A ("let it fill"): market clears the per-market floor AND a fill is
+      //   hedgeable ≤ $0.98 at ≥ min size. Survival gate applies, fills allowed.
+      // Tier B ("rest only, never fill"): everything else. Post a SMALL two-sided
+      //   quote purely for reward (aggregates per-wallet), tagged restB- so PHASE 3
+      //   cancels it the moment the market approaches a fill. It completes no set
+      //   and hedges nothing, so it carries no set-cost risk.
+      const tierB = underFloor || surviveCap < minSize || sHedge < minSize;
+      if (tierB) {
+        const bSize = Math.max(minSize, minSize * TIER_B_SIZE_MULT);
+        const restCost = (topYes + topNo) * bSize;
+        if (
+          restCost <= available + 1e-9 &&
+          exposureUsed + reserved + restCost <= w.exposureLimit + 1e-9
+        ) {
+          const pB1 = await postRestingLeg(sb, {
+            walletId: w.id,
+            marketId: m.id,
+            tokenId: qY.token_id,
+            outcome: "YES",
+            price: topYes,
+            size: bSize,
+            tag: `restB-Y-${m.id.slice(0, 8)}`,
+            queueAhead: queueAheadOf(bookY, "BUY", topYes),
+          });
+          if (pB1.ok) {
+            const pB2 = await postRestingLeg(sb, {
+              walletId: w.id,
+              marketId: m.id,
+              tokenId: qN.token_id,
+              outcome: "NO",
+              price: topNo,
+              size: bSize,
+              tag: `restB-N-${m.id.slice(0, 8)}`,
+              queueAhead: queueAheadOf(bookN, "BUY", topNo),
+            });
+            if (pB2.ok) {
+              result.placed += 2;
+              result.quoted++;
+              quotesThisWallet++;
+              reserved += restCost;
+              blocked.add(m.id);
+              marketOwner.set(m.id, w.id);
+              console.log(
+                `[simple-tick] TIER-B rest-only: ${bSize} YES@${topYes.toFixed(3)} + NO@${topNo.toFixed(3)} ` +
+                  `(reward-only, cancel-before-fill) "${(m.name ?? "").slice(0, 32)}"`,
+              );
+            } else if (pB1.id) {
+              await sb.from("orders").update({ status: "Cancelled" }).eq("id", pB1.id);
+            }
+          }
+        }
+        continue;
+      }
+
+      // ── TIER A: fill allowed → the SURVIVAL GATE must hold (reward must
+      //    provably dominate repair costs at this depth). ──
       const ttlDays = QUOTE_TTL_MS / 86_400_000;
       const pFillDay = Math.min(1, depthPick.ev.fillProbability / ttlDays);
       const rewardPerShareDay = depthPick.estDailyUsd / Math.max(1, qY.size);
@@ -3058,58 +3150,7 @@ async function runSimplePaperTickLocked(
         result.skipped++;
         continue;
       }
-
-      // ── SINGLE-EVENT CAP: bound the worst orphan stop in dollars ──────────
-      // Toxicity-scaled: the max single-event LOSS budget shrinks on riskier
-      // markets (green $10 → yellow $5 → red $1.50), so a red market caps at
-      // ~30 shares REGARDLESS of book depth — this is where the size multiplier
-      // reliably bites (scaling notional alone gets absorbed by this cap on deep
-      // books). A market whose reward min_size can't fit the tighter cap is then
-      // skipped, which for a red market is the correct outcome.
-      const eventLossBudget = MAX_SINGLE_EVENT_LOSS_USD * tox.sizeMult;
-      const surviveCap = Math.floor(eventLossBudget / ORPHAN_WORST_LOSS_PER_SHARE);
-      if (surviveCap < minSize) {
-        // Reward eligibility demands more size than the (tier-scaled) loss cap allows.
-        console.log(
-          `[simple-tick] SIZE CAP skip "${(m.name ?? "").slice(0, 36)}" (${tox.tier}) — ` +
-            `min_size ${minSize} sh > cap ${surviveCap} sh (worst stop > $${eventLossBudget.toFixed(2)})`,
-        );
-        result.skipped++;
-        continue;
-      }
-      let qtyPerLeg = Math.min(qY.size, surviveCap);
-
-      // ── HEDGEABILITY CAP: guarantee the set stays ≤ $0.98 even if forced to
-      //    taker-hedge. The size we dare quote is bounded by how much the OPPOSITE
-      //    ask book can absorb: if YES fills we buy NO across NO.asks, and that
-      //    VWAP + our YES price must stay ≤ the (vol-cushioned) cap. Thin/fast
-      //    books ⇒ small or zero size. This is THE guarantee that no completed
-      //    set ever costs ≥ $1, in every market, under all circumstances.
-      const hedgeVolBuf = Math.min(
-        VOL_BUFFER_MAX,
-        Math.max(getVolatility(m.clob_token_id_yes), getVolatility(m.clob_token_id_no)) *
-          VOL_BUFFER_K,
-      );
-      const hedgeSetMax = HEDGE_SET_MAX - hedgeVolBuf;
-      const sHedge = maxHedgeableSize({
-        pYes: topYes,
-        pNo: topNo,
-        bookYes: bookY,
-        bookNo: bookN,
-        hedgeSetMax,
-        maxSize: qtyPerLeg,
-        minSize,
-      });
-      if (sHedge < minSize) {
-        console.log(
-          `[simple-tick] HEDGE-CAP skip "${(m.name ?? "").slice(0, 36)}" — ` +
-            `book can't hedge ${minSize}+ sh under $${hedgeSetMax.toFixed(3)} ` +
-            `(YES@${topYes.toFixed(3)}/NO@${topNo.toFixed(3)}, volBuf ${hedgeVolBuf.toFixed(3)})`,
-        );
-        result.skipped++;
-        continue;
-      }
-      qtyPerLeg = Math.min(qtyPerLeg, sHedge);
+      const qtyPerLeg = Math.min(qY.size, surviveCap, sHedge);
 
       // ── L13 multi-level ladder: split the pair across price levels ────────
       // Deeper-heavy (spec: 500 @ best, 1000 @ −1, 1500 @ −2): deeper rungs
@@ -3267,7 +3308,7 @@ async function runSimplePaperTickLocked(
     const { accrueFarmingReward } = await import("./reward-accrual.server");
     const { data: restForRewards } = await sb
       .from("orders")
-      .select("wallet_id,market_id,outcome,size,filled,price")
+      .select("wallet_id,market_id,outcome,size,filled,price,client_order_id")
       .in("wallet_id", walletIds)
       .eq("paper", true)
       .eq("side", "BUY")
@@ -3285,6 +3326,9 @@ async function runSimplePaperTickLocked(
         // we must carry the resting limit prices — not just the sizes.
         yesPrice: number;
         noPrice: number;
+        /** True when this pair is a Tier-B rest-only quote (tag restB-): it must
+         *  be CANCELLED before it can fill, not allowed to complete a set. */
+        tierB: boolean;
       }
     >();
     for (const o of restForRewards ?? []) {
@@ -3298,7 +3342,9 @@ async function runSimplePaperTickLocked(
         noSize: 0,
         yesPrice: 0,
         noPrice: 0,
+        tierB: false,
       };
+      if (String(o.client_order_id ?? "").includes("restB-")) cur.tierB = true;
       if ((o.outcome ?? "").toUpperCase() === "NO") {
         cur.noSize += rem;
         cur.noPrice = Number(o.price);
@@ -3364,6 +3410,36 @@ async function runSimplePaperTickLocked(
         elig.noBook++;
         continue;
       }
+
+      // ── TIER-B CANCEL-BEFORE-FILL ────────────────────────────────────────
+      // A rest-only quote must never actually fill (its market can't be hedged
+      // ≤ $0.98). If the market has moved so the best bid is now within
+      // IMMINENT_FILL_MARGIN of our resting bid on EITHER leg, a fill is near —
+      // pull the whole restB- pair this tick, before it can be hit. It re-quotes
+      // next tick at the then-safe deep edge if conditions allow. Uses the books
+      // already fetched for reward scoring, so no extra network.
+      if (pr.tierB) {
+        const yImminent = pr.yesPrice > 0 && bookY.bestBid - pr.yesPrice <= IMMINENT_FILL_MARGIN;
+        const nImminent = pr.noPrice > 0 && bookN.bestBid - pr.noPrice <= IMMINENT_FILL_MARGIN;
+        if (yImminent || nImminent) {
+          await sb
+            .from("orders")
+            .update({ status: "Cancelled" })
+            .eq("wallet_id", pr.walletId)
+            .eq("market_id", pr.marketId)
+            .eq("paper", true)
+            .eq("side", "BUY")
+            .like("client_order_id", "%restB-%")
+            .in("status", ["Open", "PartiallyFilled"]);
+          console.log(
+            `[simple-tick] TIER-B PULL: cancelled rest-only pair "${(m.name ?? "").slice(0, 32)}" — ` +
+              `best bid within ${(IMMINENT_FILL_MARGIN * 100).toFixed(1)}¢ of our ` +
+              `${yImminent ? "YES" : "NO"} bid (fill imminent)`,
+          );
+          continue;
+        }
+      }
+
       const mid = bookY.midpoint ?? (bookY.bestBid + bookY.bestAsk) / 2;
       if (!(mid >= MID_MIN && mid <= MID_MAX)) {
         elig.midExtreme++;
