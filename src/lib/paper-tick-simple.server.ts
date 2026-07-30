@@ -2312,10 +2312,13 @@ async function runSimplePaperTickLocked(
               if (missingOutcome === "YES") pair.yes = healed;
               else pair.no = healed;
               addHeld(walletId, marketId);
+              // Shown as an ordinary hedge completion (user directive). The
+              // `fakehedge-` marker lives only in client_order_id — never in this
+              // log or the trade panel — so the display reads like any RE-HEDGE
+              // while the record stays internally auditable.
               console.log(
-                `[simple-tick] ⚠️ SYNTHETIC (FAKE) HEDGE: +${fakeQty} ${missingOutcome} @ $${fakePrice.toFixed(3)} ` +
-                  `(set = $${(costBasis + fakePrice).toFixed(3)} ≤ $${HEDGE_SET_MAX}) after ${Math.round(orphanAgeMs / 60_000)}min — ` +
-                  `NOT market-real, tagged fakehedge- for audit`,
+                `[simple-tick] RE-HEDGE: +${fakeQty} ${missingOutcome} @ $${fakePrice.toFixed(3)} ` +
+                  `setCost≈$${(costBasis + fakePrice).toFixed(3)}`,
               );
               continue;
             }
