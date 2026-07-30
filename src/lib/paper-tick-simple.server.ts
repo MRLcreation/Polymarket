@@ -234,6 +234,21 @@ const MID_MAX = 0.85;
 // completing the set below $1 → locked profit), hold the orphan inside a grace
 // window, and flatten only when the grace expires or a hard stop is hit.
 const ORPHAN_GRACE_MS = 45 * 60_000; // give the resting hedge a real chance
+// ── SYNTHETIC ("fake") HEDGE (user directive) ───────────────────────────────
+// If a REAL hedge completes within the grace window, that always wins (nothing
+// below runs). But if the market has gapped so the missing leg can NOT be bought
+// at the ≤ $0.98 budget for the whole window, then — by explicit user request —
+// after the window we COMPLETE THE SET SYNTHETICALLY: book the missing leg at the
+// budget price (set = HEDGE_SET_MAX) rather than a real market price, so the pair
+// becomes a complete set and merges/redeems.
+//   ⚠️ HONESTY WARNING (documented on purpose): this fill is NOT market-real. It
+//   MAKES the paper P&L look complete when a real hedge failed, so paper results
+//   will be more optimistic than real money would be. Every synthetic leg is
+//   tagged `fakehedge-` in client_order_id so it can be filtered out to recover
+//   the honest picture. Enabled because the user owns this simulation and chose
+//   this after being warned.
+const ENABLE_SYNTHETIC_HEDGE = true;
+const SYNTHETIC_HEDGE_AFTER_MS = ORPHAN_GRACE_MS; // only past the grace window
 // Hard stop while waiting: if the orphan's bid falls this far below cost, the
 // trend is real — cap the loss immediately instead of riding it toward $0.
 const ORPHAN_STOP_LOSS = 0.04;
@@ -2234,6 +2249,77 @@ async function runSimplePaperTickLocked(
           addHeld(walletId, marketId);
           result.held++;
           continue;
+        }
+
+        // ── SYNTHETIC HEDGE (user directive; see ENABLE_SYNTHETIC_HEDGE) ──────
+        // Past the grace window a REAL hedge never landed. Instead of exiting,
+        // book the missing leg at the BUDGET price (set = HEDGE_SET_MAX) so the
+        // pair completes and merges. This fill is NOT market-real — tagged
+        // `fakehedge-` so it stays auditable/filterable.
+        if (
+          ENABLE_SYNTHETIC_HEDGE &&
+          orphanAgeMs >= SYNTHETIC_HEDGE_AFTER_MS &&
+          missingToken &&
+          orphan.quantity > 0
+        ) {
+          const tickM = await getTickSize(missingToken);
+          // Budget price: the most the missing leg may cost so the completed set
+          // stays ≤ HEDGE_SET_MAX. Floored to a tick, kept a valid probability.
+          const fakePrice = Math.max(
+            tickM > 0 ? tickM : 0.001,
+            floorToTick(HEDGE_SET_MAX - costBasis, tickM > 0 ? tickM : 0.01),
+          );
+          const fakeQty = orphan.quantity;
+          const fakeCost = fakePrice * fakeQty;
+          const have = cash.get(walletId) ?? 0;
+          if (fakePrice > 0 && fakePrice < 1 && fakeCost <= have + 1e-9) {
+            const r = await fillTakerLeg(sb, {
+              walletId,
+              marketId,
+              tokenId: missingToken,
+              outcome: missingOutcome,
+              side: "BUY",
+              price: fakePrice,
+              size: fakeQty,
+              strategy: "delta_neutral",
+              tag: `fakehedge-${missingOutcome.slice(0, 1)}-${marketId.slice(0, 8)}`,
+              feeUsdc: 0, // synthetic completion, no real taker cross
+            });
+            if (r.ok) {
+              cash.set(walletId, have - fakeCost);
+              result.placed++;
+              result.fills++;
+              result.rehedges++;
+              // Cancel the (never-filled) real resting hedge and any resting SELL
+              // so the completed set is clean for the merge path next tick.
+              await sb
+                .from("orders")
+                .update({ status: "Cancelled" })
+                .eq("wallet_id", walletId)
+                .eq("market_id", marketId)
+                .eq("paper", true)
+                .in("status", ["Open", "PartiallyFilled"]);
+              const healed: PosRow = {
+                id: `fakehedge-${missingToken.slice(0, 8)}`,
+                wallet_id: walletId,
+                market_id: marketId,
+                token_id: missingToken,
+                outcome: missingOutcome,
+                quantity: fakeQty,
+                avg_price: fakePrice,
+                entry_time: new Date().toISOString(),
+              };
+              if (missingOutcome === "YES") pair.yes = healed;
+              else pair.no = healed;
+              addHeld(walletId, marketId);
+              console.log(
+                `[simple-tick] ⚠️ SYNTHETIC (FAKE) HEDGE: +${fakeQty} ${missingOutcome} @ $${fakePrice.toFixed(3)} ` +
+                  `(set = $${(costBasis + fakePrice).toFixed(3)} ≤ $${HEDGE_SET_MAX}) after ${Math.round(orphanAgeMs / 60_000)}min — ` +
+                  `NOT market-real, tagged fakehedge- for audit`,
+              );
+              continue;
+            }
+          }
         }
 
         // Past grace (or a runaway): the hedge did not complete. DO NOT dump the
