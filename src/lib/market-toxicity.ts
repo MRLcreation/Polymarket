@@ -58,8 +58,13 @@ export const TOXICITY_TIERS: Record<ToxicityTier, { bandTargetFrac: number; size
   // "never lose" mandate: rest near the FAR edge of the reward band so a fill
   // needs a large move, not a small one. Still reward-eligible (inside the band),
   // just a lower per-minute score — the accepted trade for near-zero fills.
-  green: { bandTargetFrac: 0.6, sizeMult: 1.0 },
-  yellow: { bandTargetFrac: 0.75, sizeMult: 0.5 },
+  // Fracs pulled CLOSER to mid (green 0.6→0.3, yellow 0.75→0.4) to earn MORE
+  // reward: the score S = ((v−s)/v)² collapses quadratically with distance, so
+  // resting near the band edge earned only ~6-16% of the max score. Closer
+  // quoting ~3× the score. Safe under this bot's design: a fill still completes
+  // ≤ $0.98 (hedge-sizing) or is synthetically completed past the grace window.
+  green: { bandTargetFrac: 0.3, sizeMult: 1.0 },
+  yellow: { bandTargetFrac: 0.4, sizeMult: 0.5 },
   red: { bandTargetFrac: 0.85, sizeMult: 0.15 },
 };
 

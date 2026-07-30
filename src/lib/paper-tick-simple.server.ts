@@ -292,7 +292,13 @@ const ORPHAN_VOL_REF_SIGMA = 0.01;
 /** Set caps: our two RESTING bids must sum to ≤ this (the both-fill cost), and a
  *  worst-case one-sided fill + taker hedge must keep the set ≤ HEDGE_SET_MAX.
  *  Both are < $1, so every completed set redeems at $1 for a guaranteed profit. */
-const RESTING_SET_MAX = 0.95;
+// 0.95 → 0.97: the resting-set cap is what actually sets how far below mid our
+// bids sit (each ≈ (1−cap)/2 below its mid), so it directly governs the reward
+// score. 0.97 rests ~1.5¢ below mid instead of ~2.5¢ → markedly higher score →
+// more reward. Still < $1, so a both-fill set is a profit; the 1¢ to HEDGE_SET_MAX
+// keeps a taker-hedge feasible (a market that can't fit it becomes Tier B, which
+// rests for reward and never fills anyway).
+const RESTING_SET_MAX = 0.97;
 const HEDGE_SET_MAX = 0.98;
 /** Volatility cushion on the hedge cap: a fast book may move within the 5 s tick
  *  before we hedge, so we shrink the effective cap by up to VOL_BUFFER_MAX as
