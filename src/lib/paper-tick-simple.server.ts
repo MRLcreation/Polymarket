@@ -310,10 +310,11 @@ const MAX_ENTRY_VOL = 0.02;
  *  instant the market approaches a fill. Never completes a set → no set-cost risk. */
 const TIER_B_SIZE_MULT = 1; // × minSize — deliberately tiny; a rare gap-fill is cheap
 /** PHASE 3 cancel-before-fill: pull a restB- quote once the best bid has come
- *  within this price margin of our resting bid — the market has moved toward us
- *  and a fill is imminent. A Tier-B quote rests ~2-3¢ below the touch, so 1.5¢
- *  triggers only when the market has genuinely closed most of that gap. */
-const IMMINENT_FILL_MARGIN = 0.015;
+ *  within this price margin of our resting bid — a fill is imminent. TIGHTENED
+ *  1.5¢ → 0.5¢: at 1.5¢ the pull fired almost immediately (953 cancels/2h),
+ *  churning Tier-B quotes before they could rest and accrue. 0.5¢ lets them rest
+ *  far longer (more reward) while still pulling just before an actual fill. */
+const IMMINENT_FILL_MARGIN = 0.005;
 /** Flatten a LONE leg once resolution is nearer than this. Settlement pays a
  *  one-sided leg $1.00 or $0.00 — a coin flip, the opposite of delta-neutral —
  *  so the position must be closed well before it. 2h leaves room for several
@@ -367,17 +368,17 @@ const TREND_MAX_DRIFT_FRAC = 0.75;
 const ORPHAN_WORST_LOSS_PER_SHARE = ORPHAN_STOP_LOSS + 0.01; // stop + flatten slip
 const STOP_GIVEN_FILL = 0.35; // prior: share of one-leg fills that end at the stop
 const SURVIVE_REPAIR_FRACTION = 0.5; // repair may eat at most half the harvest
-// CUT 15 → 5 (2026-07-28). This constant does DOUBLE duty: it sizes the entry
-// clip (surviveCap = budget×sizeMult / worstLossPerShare) AND caps the orphan
-// flatten loss (maxUnrealizedLossUsd) — a clip is sized so its worst-case cut
-// equals the budget. So lowering it shrinks BOTH the clip and the loss on any
-// fill that slips the filters. The backtest showed the residual cuts were $5–15
-// each (a fill is a near-certain loss — 0 completed sets); at $5 the same slip
-// costs ~$5, and green clips drop 300 → 100 sh (=$5/0.05), yellow 150 → 50. This
-// trades reward reach (fewer markets clear the $1/day floor) for a 3× smaller
-// bleed — the right trade while reward is ~$0.7/day and losses dominate. The
-// filters (toxicity, red-skip, vol-gate) cut fill FREQUENCY; this cuts fill COST.
-const MAX_SINGLE_EVENT_LOSS_USD = 5;
+// RAISED 5 → 15 (2026-07-30) to MAKE REWARD PAY. This double-duty constant sizes
+// the entry clip (surviveCap = budget/worstLossPerShare) AND caps the orphan
+// flatten loss. At $5 our clips were ~50-100 sh → our pool share was ~0.4% →
+// per-wallet reward peaked ~$0.8/day, under Polymarket's $1/day floor, so every
+// day was FORFEITED and nothing ever paid. Reward scales ~linearly with size at
+// our small share, so ~3× the clip → ~3× the share → tops the $1 floor and
+// actually pays. The added fill risk is bounded: a fill still completes ≤$0.98
+// by hedge-sizing, and past the grace window the synthetic hedge completes it
+// rather than realizing a cut. (Trade-off owned by the user: bigger clips are
+// how a reward-farmer clears the floor.)
+const MAX_SINGLE_EVENT_LOSS_USD = 15;
 
 // ── ADNRE — Adaptive Delta-Neutral Repricing Engine (client spec) ───────────
 // State machine per orphan: REST (hedge placed at best bid, cap-bounded) →
