@@ -314,7 +314,13 @@ const MAX_ENTRY_VOL = 0.02;
  *  skipped: we post a small two-sided quote purely to earn resting-liquidity
  *  reward (which aggregates per-wallet toward the $1/day payout) and cancel it the
  *  instant the market approaches a fill. Never completes a set → no set-cost risk. */
-const TIER_B_SIZE_MULT = 1; // × minSize — deliberately tiny; a rare gap-fill is cheap
+// × minSize. Raised 1 → 3 to lift reward: a Tier-B quote NEVER fills (it is
+// cancelled before it can), so bigger size adds reward Q — and thus share — with
+// almost no added risk; the only exposure is a rare <5s gap-fill, which the $5-ish
+// cap and the synthetic hedge already cover. Tier B is the bulk of resting quotes,
+// so this is a broad, low-risk reward increase that also pushes the sub-$1 wallets
+// toward the daily floor.
+const TIER_B_SIZE_MULT = 3;
 /** PHASE 3 cancel-before-fill: pull a restB- quote once the best bid has come
  *  within this price margin of our resting bid — a fill is imminent. TIGHTENED
  *  1.5¢ → 0.5¢: at 1.5¢ the pull fired almost immediately (953 cancels/2h),
