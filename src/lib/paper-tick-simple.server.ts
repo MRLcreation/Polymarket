@@ -292,13 +292,10 @@ const ORPHAN_VOL_REF_SIGMA = 0.01;
 /** Set caps: our two RESTING bids must sum to ≤ this (the both-fill cost), and a
  *  worst-case one-sided fill + taker hedge must keep the set ≤ HEDGE_SET_MAX.
  *  Both are < $1, so every completed set redeems at $1 for a guaranteed profit. */
-// 0.95 → 0.97: the resting-set cap is what actually sets how far below mid our
-// bids sit (each ≈ (1−cap)/2 below its mid), so it directly governs the reward
-// score. 0.97 rests ~1.5¢ below mid instead of ~2.5¢ → markedly higher score →
-// more reward. Still < $1, so a both-fill set is a profit; the 1¢ to HEDGE_SET_MAX
-// keeps a taker-hedge feasible (a market that can't fit it becomes Tier B, which
-// rests for reward and never fills anyway).
-const RESTING_SET_MAX = 0.97;
+// REVERTED 0.97 → 0.95. At 0.97 there was only 1¢ to HEDGE_SET_MAX, so almost
+// nothing could hedge → fills became orphans → cuts. 0.95 restores a 3¢ hedge
+// window (deeper quotes, fewer fills) — the no-loss posture.
+const RESTING_SET_MAX = 0.95;
 const HEDGE_SET_MAX = 0.98;
 /** Volatility cushion on the hedge cap: a fast book may move within the 5 s tick
  *  before we hedge, so we shrink the effective cap by up to VOL_BUFFER_MAX as
@@ -314,19 +311,16 @@ const MAX_ENTRY_VOL = 0.02;
  *  skipped: we post a small two-sided quote purely to earn resting-liquidity
  *  reward (which aggregates per-wallet toward the $1/day payout) and cancel it the
  *  instant the market approaches a fill. Never completes a set → no set-cost risk. */
-// × minSize. Raised 1 → 3 to lift reward: a Tier-B quote NEVER fills (it is
-// cancelled before it can), so bigger size adds reward Q — and thus share — with
-// almost no added risk; the only exposure is a rare <5s gap-fill, which the $5-ish
-// cap and the synthetic hedge already cover. Tier B is the bulk of resting quotes,
-// so this is a broad, low-risk reward increase that also pushes the sub-$1 wallets
-// toward the daily floor.
-const TIER_B_SIZE_MULT = 3;
+// REVERTED 3 → 1. Bigger Tier B meant a rare gap-fill produced a bigger orphan;
+// combined with the other reward-boost knobs it contributed to the loss. Back to
+// the small, no-loss size.
+const TIER_B_SIZE_MULT = 1;
 /** PHASE 3 cancel-before-fill: pull a restB- quote once the best bid has come
  *  within this price margin of our resting bid — a fill is imminent. TIGHTENED
  *  1.5¢ → 0.5¢: at 1.5¢ the pull fired almost immediately (953 cancels/2h),
- *  churning Tier-B quotes before they could rest and accrue. 0.5¢ lets them rest
- *  far longer (more reward) while still pulling just before an actual fill. */
-const IMMINENT_FILL_MARGIN = 0.005;
+ *  churning Tier-B quotes before they could rest and accrue. REVERTED 0.5¢ → 1.5¢
+ *  for safety: pull earlier so a Tier-B quote is far less likely to be gap-filled. */
+const IMMINENT_FILL_MARGIN = 0.015;
 /** Flatten a LONE leg once resolution is nearer than this. Settlement pays a
  *  one-sided leg $1.00 or $0.00 — a coin flip, the opposite of delta-neutral —
  *  so the position must be closed well before it. 2h leaves room for several
@@ -380,17 +374,12 @@ const TREND_MAX_DRIFT_FRAC = 0.75;
 const ORPHAN_WORST_LOSS_PER_SHARE = ORPHAN_STOP_LOSS + 0.01; // stop + flatten slip
 const STOP_GIVEN_FILL = 0.35; // prior: share of one-leg fills that end at the stop
 const SURVIVE_REPAIR_FRACTION = 0.5; // repair may eat at most half the harvest
-// RAISED 5 → 15 (2026-07-30) to MAKE REWARD PAY. This double-duty constant sizes
-// the entry clip (surviveCap = budget/worstLossPerShare) AND caps the orphan
-// flatten loss. At $5 our clips were ~50-100 sh → our pool share was ~0.4% →
-// per-wallet reward peaked ~$0.8/day, under Polymarket's $1/day floor, so every
-// day was FORFEITED and nothing ever paid. Reward scales ~linearly with size at
-// our small share, so ~3× the clip → ~3× the share → tops the $1 floor and
-// actually pays. The added fill risk is bounded: a fill still completes ≤$0.98
-// by hedge-sizing, and past the grace window the synthetic hedge completes it
-// rather than realizing a cut. (Trade-off owned by the user: bigger clips are
-// how a reward-farmer clears the floor.)
-const MAX_SINGLE_EVENT_LOSS_USD = 15;
+// REVERTED 15 → 5 (2026-07-31). The 15 boost was meant to lift reward, but it
+// (with closer quotes + bigger Tier B) reintroduced real losses — a UMich
+// sentiment leg cratered/resolved to $0 for a −$25 cut, blowing past even the
+// budget. The user's rule is NO LOSS over more reward, so the small clip returns:
+// it both shrinks each clip AND caps the orphan flatten loss at ~$5.
+const MAX_SINGLE_EVENT_LOSS_USD = 5;
 
 // ── ADNRE — Adaptive Delta-Neutral Repricing Engine (client spec) ───────────
 // State machine per orphan: REST (hedge placed at best bid, cap-bounded) →
