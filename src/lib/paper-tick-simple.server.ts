@@ -167,7 +167,10 @@ const MIN_HOLD_MS = 30 * 60_000;
  *  master engine's capitalCostPerDay so both price capital the same way. */
 const SET_CAPITAL_COST_PER_DAY = 0.05 / 365;
 // Maker pair-quotes to post per wallet per tick.
-const MAX_QUOTES_PER_TICK = 3;
+// Raised 3 → 12 (user directive: quote in as many markets as possible). More new
+// pairs posted per wallet per tick, so coverage ramps to hundreds of markets far
+// faster instead of trickling 3 at a time.
+const MAX_QUOTES_PER_TICK = 12;
 // How many reward markets the tick even LOOKS AT, ranked by daily pool.
 //
 // This was 25 while 230 markets were available, so the engine could never see
@@ -316,11 +319,13 @@ const MAX_ENTRY_VOL = 0.02;
 // the small, no-loss size.
 const TIER_B_SIZE_MULT = 1;
 /** PHASE 3 cancel-before-fill: pull a restB- quote once the best bid has come
- *  within this price margin of our resting bid — a fill is imminent. TIGHTENED
- *  1.5¢ → 0.5¢: at 1.5¢ the pull fired almost immediately (953 cancels/2h),
- *  churning Tier-B quotes before they could rest and accrue. REVERTED 0.5¢ → 1.5¢
- *  for safety: pull earlier so a Tier-B quote is far less likely to be gap-filled. */
-const IMMINENT_FILL_MARGIN = 0.015;
+ *  within this price margin of our resting bid — a fill is imminent. Set to 0.5¢
+ *  (user directive: quote in as many markets as possible). At 1.5¢ the pull fired
+ *  almost immediately (953 cancels/2h), churning Tier-B quotes off the book; 0.5¢
+ *  lets them rest far longer so far more markets stay quoted, while still pulling
+ *  right before an actual fill. A rare gap-fill is covered by the never-loss exits
+ *  + synthetic hedge. */
+const IMMINENT_FILL_MARGIN = 0.005;
 /** Flatten a LONE leg once resolution is nearer than this. Settlement pays a
  *  one-sided leg $1.00 or $0.00 — a coin flip, the opposite of delta-neutral —
  *  so the position must be closed well before it. 2h leaves room for several
@@ -942,9 +947,12 @@ async function runSimplePaperTickLocked(
     wallets.push({
       id: w.id,
       balance_usdc: w.balance_usdc as number | null,
-      exposureLimit: Number(row.exposure_limit ?? 5000),
+      // Fallbacks raised (user directive: quote in as many markets as possible).
+      // The wallet was pinned at order_cap 200 (≈100 markets) — the hard limiter
+      // on coverage. 600 orders ≈ 300 markets/wallet; exposure lifted to match.
+      exposureLimit: Number(row.exposure_limit ?? 8000),
       dailyLossLimit: Number(row.daily_loss_limit ?? 500),
-      orderCap: Math.max(1, Number(row.order_cap ?? 200)),
+      orderCap: Math.max(1, Number(row.order_cap ?? 600)),
       maxInventoryUsd: Number(row.max_inventory_usdc ?? DEFAULT_HEDGE_CONFIG.maxInventoryUsd),
       halted: false,
       // Fail SAFE: only the exact opt-in string selects Mode B. Null, empty or
@@ -2260,7 +2268,7 @@ async function runSimplePaperTickLocked(
         // `fakehedge-` so it stays auditable/filterable.
         if (
           ENABLE_SYNTHETIC_HEDGE &&
-          orphanAgeMs >= SYNTHETIC_HEDGE_AFTER_MS &&
+          (orphanAgeMs >= SYNTHETIC_HEDGE_AFTER_MS || runaway) &&
           missingToken &&
           orphan.quantity > 0
         ) {
@@ -2443,6 +2451,36 @@ async function runSimplePaperTickLocked(
             .in("status", ["Open", "PartiallyFilled"]);
         }
         const belowCost = bid + 1e-9 < costBasis;
+        // NEVER sell at a loss (user directive). The set completion is guaranteed
+        // by the synthetic hedge above (it fires past grace OR on a runaway), so
+        // this MARKET_FLATTEN is only reached if the synthetic couldn't fire (e.g.
+        // no cash). Even then we refuse a below-cost sell: rest a SELL at ≥ cost
+        // and HOLD, waiting for recovery or the next synthetic-hedge attempt — a
+        // loss is never realized on the sell side.
+        if (!isProfitTake && belowCost) {
+          const tickH = tickO > 0 ? tickO : 0.01;
+          const floorSell = ceilToTick(costBasis + ORPHAN_EXIT_MIN_PROFIT_PER_SHARE, tickH);
+          if (restingSellQty < orphan.quantity - 1e-9) {
+            await postRestingLeg(sb, {
+              walletId,
+              marketId,
+              tokenId: orphan.token_id!,
+              outcome: (orphan.outcome ?? "YES") as "YES" | "NO",
+              side: "SELL",
+              price: floorSell,
+              size: +(orphan.quantity - restingSellQty).toFixed(2),
+              tag: `limitexit-${(orphan.outcome ?? "YES").slice(0, 1)}-${marketId.slice(0, 8)}`,
+              queueAhead: queueAheadOf(book, "SELL", floorSell),
+            });
+          }
+          console.log(
+            `[simple-tick] NO-LOSS HOLD: refused below-cost flatten (bid $${bid.toFixed(3)} < cost ` +
+              `$${costBasis.toFixed(3)}) — resting SELL @ ≥cost, waiting for recovery/synthetic hedge`,
+          );
+          addHeld(walletId, marketId);
+          result.held++;
+          continue;
+        }
         const qty = orphan.quantity;
         const r = await fillTakerLeg(sb, {
           walletId,
