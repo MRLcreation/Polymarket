@@ -2571,30 +2571,85 @@ async function runSimplePaperTickLocked(
               );
             }
           } else {
-            // Cannot restore never-lose set — flatten excess fat leg at bid (admit loss).
+            // Cannot BUY the thin leg to restore a never-lose set. The old code
+            // then market-dumped the excess fat leg into the bid, realizing a
+            // loss — a direct violation of the never-sell-at-a-loss directive.
+            // Exit the excess the same way an orphan does: take the bid ONLY if
+            // it is already at/above the fat leg's cost (a real profit); else
+            // rest a MAKER SELL at >= cost and HOLD. The excess never realizes a
+            // loss on the sell side.
             const fatBook = await bookFor(fat.token_id!);
-            if (fatBook && fatBook.bestBid > 0 && buyQty >= 1) {
-              const r = await fillTakerLeg(sb, {
-                walletId,
-                marketId,
-                tokenId: fat.token_id!,
-                outcome: (fat.outcome ?? "YES") as "YES" | "NO",
-                side: "SELL",
-                price: fatBook.bestBid,
-                size: buyQty,
-                strategy: "delta_neutral",
-                tag: `flat-excess-${marketId.slice(0, 8)}`,
-              });
-              if (r.ok) {
-                cash.set(walletId, (cash.get(walletId) ?? 0) + fatBook.bestBid * buyQty);
-                result.placed++;
-                result.fills++;
-                result.emergencyFlattens++;
-                if (thinOutcome === "YES" && pair.no) pair.no.quantity -= buyQty;
-                else if (pair.yes) pair.yes.quantity -= buyQty;
-                console.log(
-                  `[simple-tick] FLAT EXCESS (not never-lose): sold ${buyQty} fat leg @ $${fatBook.bestBid.toFixed(3)}`,
+            const fatCost = Number(fat.avg_price ?? 0);
+            const fatOutcome = (fat.outcome ?? "YES") as "YES" | "NO";
+            const fatTick = await getTickSize(fat.token_id!);
+            const tickF = fatTick > 0 ? fatTick : 0.01;
+            const excessQty = +buyQty.toFixed(2);
+            if (fatBook && excessQty >= 1) {
+              const bid = fatBook.bestBid;
+              const profitable =
+                bid > 0 && bid + 1e-9 >= fatCost + ORPHAN_EXIT_MIN_PROFIT_PER_SHARE;
+              if (profitable) {
+                const r = await fillTakerLeg(sb, {
+                  walletId,
+                  marketId,
+                  tokenId: fat.token_id!,
+                  outcome: fatOutcome,
+                  side: "SELL",
+                  price: bid,
+                  size: excessQty,
+                  strategy: "delta_neutral",
+                  tag: `flat-excess-${marketId.slice(0, 8)}`,
+                });
+                if (r.ok) {
+                  cash.set(walletId, (cash.get(walletId) ?? 0) + bid * excessQty);
+                  result.placed++;
+                  result.fills++;
+                  result.emergencyFlattens++;
+                  if (thinOutcome === "YES" && pair.no) pair.no.quantity -= excessQty;
+                  else if (pair.yes) pair.yes.quantity -= excessQty;
+                  console.log(
+                    `[simple-tick] EXCESS PROFIT-EXIT: sold ${excessQty} fat ${fatOutcome} @ ` +
+                      `$${bid.toFixed(3)} (>= cost $${fatCost.toFixed(3)})`,
+                  );
+                }
+              } else {
+                // Below cost: NEVER dump. Rest a maker SELL at >= cost on the
+                // excess and hold, waiting for recovery (or a later balance).
+                const { data: fatSells } = await sb
+                  .from("orders")
+                  .select("size,filled")
+                  .eq("wallet_id", walletId)
+                  .eq("market_id", marketId)
+                  .eq("paper", true)
+                  .eq("side", "SELL")
+                  .eq("token_id", fat.token_id!)
+                  .in("status", ["Open", "PartiallyFilled"]);
+                const restingFatSell = (fatSells ?? []).reduce(
+                  (a, o) => a + Math.max(0, Number(o.size) - Number(o.filled)),
+                  0,
                 );
+                const need = +(excessQty - restingFatSell).toFixed(2);
+                if (need >= 1) {
+                  const target = ceilToTick(fatCost + ORPHAN_EXIT_MIN_PROFIT_PER_SHARE, tickF);
+                  const p = await postRestingLeg(sb, {
+                    walletId,
+                    marketId,
+                    tokenId: fat.token_id!,
+                    outcome: fatOutcome,
+                    side: "SELL",
+                    price: target,
+                    size: need,
+                    tag: `excess-noloss-${marketId.slice(0, 8)}`,
+                    queueAhead: queueAheadOf(fatBook, "SELL", target),
+                  });
+                  if (p.ok) {
+                    result.placed++;
+                    console.log(
+                      `[simple-tick] EXCESS NO-LOSS HOLD: rest ${need} fat ${fatOutcome} SELL @ ` +
+                        `$${target.toFixed(3)} (>= cost $${fatCost.toFixed(3)}) — refused below-cost dump`,
+                    );
+                  }
+                }
               }
             }
           }
@@ -2764,7 +2819,12 @@ async function runSimplePaperTickLocked(
           cash.set(walletId, (cash.get(walletId) ?? 0) + bidY * n);
           const noBook = await bookFor(pair.no.token_id!);
           const noQty = pair.no.quantity;
-          if (noBook && noBook.bestBid > 0 && noQty > 0) {
+          const noCost = Number(pair.no.avg_price ?? 0);
+          // NEVER sell at a loss (user directive): only take the bid if it is at
+          // or above the NO leg's cost. If it is below, leave the leg in place —
+          // next tick it is a lone orphan and the orphan no-loss guard rests a
+          // SELL at >= cost and holds. A naked leg is not dumped into a loss here.
+          if (noBook && noBook.bestBid > 0 && noQty > 0 && noBook.bestBid + 1e-9 >= noCost) {
             const flat = await fillTakerLeg(sb, {
               walletId,
               marketId,
@@ -2786,7 +2846,14 @@ async function runSimplePaperTickLocked(
               result.skipped++;
             }
           } else {
-            result.skipped++;
+            // Below cost (or no bid): hold the naked NO for the orphan no-loss
+            // path next tick instead of realizing a loss now.
+            addHeld(walletId, marketId);
+            result.held++;
+            console.warn(
+              `[simple-tick] emergency NO-flatten REFUSED (bid $${(noBook?.bestBid ?? 0).toFixed(3)} < ` +
+                `cost $${noCost.toFixed(3)}) — holding naked NO for no-loss orphan exit`,
+            );
           }
           continue;
         }
