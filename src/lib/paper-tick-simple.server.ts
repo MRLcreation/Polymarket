@@ -2255,20 +2255,36 @@ async function runSimplePaperTickLocked(
         // the set → merge for $1.00) is the primary never-loss path. Give it time
         // unless the market has genuinely run away.
         const runaway = bid <= costBasis - ORPHAN_HARD_STOP + 1e-9;
-        if (!runaway && orphanAgeMs < ORPHAN_GRACE_MS) {
+        // ZERO-LOSS: a lone leg must NEVER ride into settlement (0-or-1 gamble).
+        // Once resolution is within ORPHAN_RESOLUTION_EXIT_MS, force the synthetic
+        // completion below (the hedge cash for it is always reserved in PHASE 2,
+        // so it can fire) — do not sit in the grace window until it is too late.
+        const msToResolutionOrphan = (() => {
+          const ed = marketById.get(marketId)?.end_date;
+          if (!ed) return undefined;
+          const t = new Date(ed).getTime();
+          if (!Number.isFinite(t)) return undefined;
+          return Math.max(0, t - Date.now());
+        })();
+        const nearResolution =
+          msToResolutionOrphan != null && msToResolutionOrphan <= ORPHAN_RESOLUTION_EXIT_MS;
+        if (!runaway && !nearResolution && orphanAgeMs < ORPHAN_GRACE_MS) {
           addHeld(walletId, marketId);
           result.held++;
           continue;
         }
 
         // ── SYNTHETIC HEDGE (user directive; see ENABLE_SYNTHETIC_HEDGE) ──────
-        // Past the grace window a REAL hedge never landed. Instead of exiting,
-        // book the missing leg at the BUDGET price (set = HEDGE_SET_MAX) so the
-        // pair completes and merges. This fill is NOT market-real — tagged
-        // `fakehedge-` so it stays auditable/filterable.
+        // Past the grace window (or on a runaway, or nearing resolution) a REAL
+        // hedge never landed. Instead of exiting, book the missing leg at the
+        // BUDGET price (set = HEDGE_SET_MAX) so the pair completes and merges.
+        // This fill is NOT market-real — tagged `fakehedge-` so it stays
+        // auditable/filterable. The cash it needs is guaranteed available because
+        // PHASE 2 reserves (HEDGE_SET_MAX − cost)×qty for every open orphan before
+        // it quotes any new market, so this branch's cash gate never starves.
         if (
           ENABLE_SYNTHETIC_HEDGE &&
-          (orphanAgeMs >= SYNTHETIC_HEDGE_AFTER_MS || runaway) &&
+          (orphanAgeMs >= SYNTHETIC_HEDGE_AFTER_MS || runaway || nearResolution) &&
           missingToken &&
           orphan.quantity > 0
         ) {
@@ -2994,10 +3010,33 @@ async function runSimplePaperTickLocked(
     }
 
     // Risk: open inventory cost + reserved vs exposure_limit
+    //
+    // ZERO-LOSS HEDGE RESERVE (user directive: no losses). Every loss traces to a
+    // lone leg that could not be completed into a $1.00-merging set because the
+    // synthetic hedge ran out of cash. To make that impossible, hold back — before
+    // quoting ANY new market — the exact cash needed to synthetically complete
+    // every currently-open orphan to a ≤ HEDGE_SET_MAX set: (HEDGE_SET_MAX − cost)
+    // × qty per lone leg. Folding it into `reserved` shrinks `available` (line
+    // below) so new quotes can never consume the completion budget; the synthetic
+    // hedge's cash gate then always passes and no orphan ever rides to settlement.
+    // This is the coverage/zero-loss trade-off the user chose: fewer simultaneous
+    // markets, but every position provably nets ≥ $0.
     let openInvCost = 0;
+    let hedgeReserve = 0;
     for (const pair of posByWallet.get(w.id)?.values() ?? []) {
       if (pair.yes) openInvCost += pair.yes.quantity * pair.yes.avg_price;
       if (pair.no) openInvCost += pair.no.quantity * pair.no.avg_price;
+      const lone = pair.yes && !pair.no ? pair.yes : pair.no && !pair.yes ? pair.no : null;
+      if (lone) {
+        hedgeReserve += Math.max(0, HEDGE_SET_MAX - Number(lone.avg_price ?? 0)) * lone.quantity;
+      }
+    }
+    reserved += hedgeReserve;
+    if (hedgeReserve > 0) {
+      console.log(
+        `[simple-tick] HEDGE RESERVE: wallet=${w.id.slice(0, 8)} holding $${hedgeReserve.toFixed(2)} ` +
+          `to guarantee synthetic completion of open orphans (no settlement loss)`,
+      );
     }
     const exposureUsed = openInvCost + reserved;
 
