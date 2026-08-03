@@ -17,6 +17,17 @@ export const Route = createFileRoute("/api/public/health")({
           },
           timestamp: new Date().toISOString(),
           version: "4.2.1",
+          // Live build identity — lets anyone curl this endpoint and confirm
+          // EXACTLY which commit is running, instead of guessing from behaviour.
+          // Railway injects RAILWAY_GIT_COMMIT_SHA into the container at deploy;
+          // "unknown" here means the deploy did not come through Railway's git
+          // integration (or these vars are unset).
+          commit:
+            process.env.RAILWAY_GIT_COMMIT_SHA ??
+            process.env.GIT_COMMIT_SHA ??
+            "unknown",
+          commitMessage: process.env.RAILWAY_GIT_COMMIT_MESSAGE ?? undefined,
+          deployedAt: process.env.RAILWAY_DEPLOYMENT_ID ?? undefined,
         };
         return new Response(JSON.stringify(body), {
           status: 200,
